@@ -18,6 +18,7 @@ export function createSimulatorBall({ x, y, height = 0 }) {
     progress: 0,
     arcHeight: 0,
     trajectoryType: BALL_TRAJECTORY_TYPES.HIGH_ARC,
+    pathDeceleration: 0,
     inFlight: false,
     landed: false,
   };
@@ -29,6 +30,7 @@ export function launchSimulatorBall(ball, {
   duration,
   arcHeight,
   trajectoryType = BALL_TRAJECTORY_TYPES.HIGH_ARC,
+  pathDeceleration = 0,
 }) {
   if (trajectoryType !== BALL_TRAJECTORY_TYPES.HIGH_ARC) {
     throw new RangeError(`尚未支援球路類型：${trajectoryType}`);
@@ -44,6 +46,7 @@ export function launchSimulatorBall(ball, {
     progress: 0,
     arcHeight,
     trajectoryType,
+    pathDeceleration,
     inFlight: true,
     landed: false,
   });
@@ -66,7 +69,8 @@ export function stepSimulatorBall(ball, deltaSeconds) {
 
 export function sampleSimulatorBall(ball, elapsed) {
   const clampedElapsed = Math.min(Math.max(elapsed, 0), ball.duration);
-  const progress = ball.duration === 0 ? 1 : clampedElapsed / ball.duration;
+  const timeProgress = ball.duration === 0 ? 1 : clampedElapsed / ball.duration;
+  const progress = getBallPathProgress(timeProgress, ball.pathDeceleration ?? 0);
   return Object.freeze({
     elapsed: clampedElapsed,
     progress,
@@ -77,5 +81,37 @@ export function sampleSimulatorBall(ball, elapsed) {
       lerp(ball.start.height, ball.target.height, progress)
         + ball.arcHeight * 4 * progress * (1 - progress),
     ),
+  });
+}
+
+export function getBallPathProgress(timeProgress, deceleration = 0) {
+  const u = Math.min(1, Math.max(0, timeProgress));
+  if (!(deceleration > 0)) return u;
+  return (u - deceleration * u * u / 2) / (1 - deceleration / 2);
+}
+
+export function getBallTimeProgress(pathProgress, deceleration = 0) {
+  const p = Math.min(1, Math.max(0, pathProgress));
+  if (!(deceleration > 0)) return p;
+  const q = p * (1 - deceleration / 2);
+  return 2 * q / (1 + Math.sqrt(Math.max(0, 1 - 2 * deceleration * q)));
+}
+
+export function getElapsedForBallProgress(ball, pathProgress) {
+  return getBallTimeProgress(pathProgress, ball.pathDeceleration ?? 0) * ball.duration;
+}
+
+export function getSimulatorBallVelocity(ball, elapsed = ball.elapsed) {
+  if (!(ball.duration > 0)) return Object.freeze({ x: 0, y: 0, height: 0 });
+  const clampedElapsed = Math.min(Math.max(elapsed, 0), ball.duration);
+  const u = clampedElapsed / ball.duration;
+  const deceleration = ball.pathDeceleration ?? 0;
+  const progress = getBallPathProgress(u, deceleration);
+  const pathRate = (1 - deceleration * u) / ((1 - deceleration / 2) * ball.duration);
+  return Object.freeze({
+    x: (ball.target.x - ball.start.x) * pathRate,
+    y: (ball.target.y - ball.start.y) * pathRate,
+    height: ((ball.target.height - ball.start.height)
+      + 4 * ball.arcHeight * (1 - 2 * progress)) * pathRate,
   });
 }

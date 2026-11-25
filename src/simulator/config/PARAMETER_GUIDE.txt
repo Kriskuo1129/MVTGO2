@@ -129,6 +129,14 @@ SERVE_QUALITY_MODIFIERS
 SERVE_TARGET_WEIGHTS
 - BACK = 80%、FRONT = 20%。
 
+SERVE_INITIAL_HORIZONTAL_SPEED（發球專用，不影響攻擊）
+- SLOW = 875、NORMAL = 1029.4117647、FAST = 1196.5811966、ULTRA_FAST = 1555.5555556 world px/s。
+- 搭配 700 world px 基準距離與減速模型後，完整飛行時間依序為 1.00、0.80、0.65、約 0.473684 秒。
+
+SERVE_FLIGHT_DECELERATION
+- SLOW = 0.40、NORMAL = 0.30、FAST = 0.20、ULTRA_FAST = 0.10。
+- 僅重參數化正式發球球路的時間；不改變起點、終點及路徑幾何。
+
 SERVE_GEOMETRY_CONFIG
 - outsideBaselineDistance = 105 world px。
 - tossForwardDistance = 64 world px。
@@ -156,7 +164,7 @@ SERVE_GEOMETRY_CONFIG
 -------------------
 
 RECEIVE_QUALITY_PARAMETERS
-- incomingDifficulty：ULTRA_FAST 35、FAST 25、MEDIUM 15、SLOW 5 分。
+- incomingDifficulty：ULTRA_FAST 60、FAST 40、MEDIUM 20、SLOW 0 分。
 - maximumPositionBonus = 10 分。
 - maximumPreparationBonus = 12 分。
 - preparationSecondsForMaximum = 0.4 秒。
@@ -168,7 +176,7 @@ RECEIVE_QUALITY_PARAMETERS
 
 RECEIVE_SUCCESS_PARAMETERS
 - 成功率錨點：(分數, 機率)
-  (-35, 0.05)、(0, 0.18)、(25, 0.42)、(50, 0.68)、(75, 0.86)、(100, 0.95)。
+  (-35, 0.20)、(0, 0.45)、(25, 0.75)、(50, 0.90)、(75, 0.97)、(100, 0.99)。
 - ERROR duration = 0.45～0.9 秒。
 - ERROR arcHeight = 45～150 world px。
 - ERROR distance = 180～520 world px。

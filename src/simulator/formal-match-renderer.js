@@ -438,6 +438,11 @@ export class FormalMatchRenderer {
     const size = ballSize * FORMAL_MATCH_VISUALS.landingMarker.ballSizeScale;
     this.landingMarker.style.width = `${size}px`;
     this.landingMarker.style.height = `${size}px`;
+    this.landingMarker.style.backgroundColor = FORMAL_MATCH_VISUALS.landingMarker.color;
+    this.landingMarker.style.setProperty("--landing-marker-opacity",
+      String(FORMAL_MATCH_VISUALS.landingMarker.opacity));
+    this.landingMarker.style.setProperty("--landing-marker-fade-duration",
+      `${FORMAL_MATCH_VISUALS.landingMarker.fadeDurationMs}ms`);
     if (key !== this.landingMarkerKey) {
       this.landingMarkerKey = key;
       this.landingMarker.classList.remove("is-new");

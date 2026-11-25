@@ -29,15 +29,7 @@
         </div>
       </section>
 
-      <section id="formal-match-view" class="formal-match-view" aria-labelledby="formal-match-title" hidden>
-        <header class="simulator-header formal-match-header">
-          <div>
-            <p class="eyebrow">FORMAL MATCH</p>
-            <h1 id="formal-match-title" tabindex="-1">模擬比賽</h1>
-          </div>
-          <button id="formal-match-back" class="secondary-button" type="button">返回首頁</button>
-        </header>
-
+      <section id="formal-match-view" class="formal-match-view" aria-label="正式比賽" hidden>
         <div class="formal-match-stage">
           <section class="formal-match-scoreboard" aria-label="正式比賽比分">
             <strong id="formal-match-score-home" class="formal-match-scoreboard__score">0</strong>
@@ -54,39 +46,60 @@
           </div>
         </div>
 
-        <section class="formal-match-coach" aria-label="教練操作">
-          <p id="formal-match-message" class="formal-match-message" aria-live="polite">等待比賽開始。</p>
-          <div class="formal-match-primary-controls">
-            <button id="formal-match-start" class="primary-button" type="button">開始比賽</button>
-            <button id="formal-match-next" class="primary-button" type="button" disabled>下一球</button>
-            <button id="formal-match-auto" class="secondary-button" type="button" disabled>自動播放</button>
-            <button id="formal-match-pause" class="secondary-button" type="button" disabled>暫停</button>
-            <button id="formal-match-restart" class="secondary-button" type="button">重新開始</button>
-          </div>
-          <p class="formal-match-meta">士氣：<span id="formal-match-morale">HOME 30｜AWAY 30</span></p>
+        <section class="formal-match-commentary" aria-labelledby="formal-match-commentary-title">
+          <header class="formal-match-commentary__header">
+            <h2 id="formal-match-commentary-title">即時文字轉播</h2>
+            <button class="formal-match-commentary__record" type="button" disabled>完整紀錄</button>
+          </header>
+          <ol class="formal-match-commentary__list" aria-live="polite">
+            <li><span class="formal-match-commentary__score">—</span><span id="formal-match-message">即時播報功能準備中。</span></li>
+            <li><span class="formal-match-commentary__score">—</span><span>等待後續播報資料。</span></li>
+            <li><span class="formal-match-commentary__score">—</span><span>完整紀錄將於後續階段開放。</span></li>
+          </ol>
+        </section>
 
-          <details class="formal-match-panel">
-            <summary>換人</summary>
-            <div class="formal-match-operation-grid">
-              <label>場上 Job<select id="formal-match-sub-job"><option>S</option><option>OH1</option><option>MB1</option><option>OP</option><option>OH2</option><option>MB2</option></select></label>
-              <label>替補球員<span class="formal-match-sub-player"><span id="formal-match-sub-avatar"></span><select id="formal-match-sub-player"></select></span></label>
-              <button id="formal-match-substitute" class="secondary-button" type="button" disabled>確認換人</button>
-              <p>本局換人：<b id="formal-match-sub-count">0／6</b></p>
-            </div>
-          </details>
-
-          <details class="formal-match-panel">
-            <summary>戰術卡</summary>
-            <p class="formal-match-panel__note">每球最多一張，效果由 Match Session 於下一球套用。</p>
-            <div id="formal-match-tactics" class="formal-match-tactics"></div>
-          </details>
-
-          <details class="formal-match-panel">
-            <summary>詳細診斷</summary>
-            <pre id="formal-match-diagnostics" class="formal-match-diagnostics"></pre>
-          </details>
+        <section class="formal-match-controls" aria-label="比賽操作">
+          <button id="formal-match-pause" class="primary-button formal-match-pause-button" type="button" disabled>暫停</button>
           <p id="formal-match-result" class="formal-match-result" hidden></p>
         </section>
+
+        <div id="formal-match-pause-overlay" class="formal-match-pause-overlay" hidden>
+          <section class="formal-match-pause-dialog" role="dialog" aria-modal="true" aria-labelledby="formal-match-pause-title">
+            <div id="formal-match-pause-menu">
+              <h2 id="formal-match-pause-title">比賽暫停</h2>
+              <div class="formal-match-pause-actions">
+                <button id="formal-match-resume" class="primary-button" type="button">繼續比賽</button>
+                <button id="formal-match-open-substitution" class="secondary-button" type="button">球員換人</button>
+                <button class="secondary-button" type="button" disabled>模擬剩餘比賽（尚未開放）</button>
+                <button id="formal-match-exit" class="secondary-button" type="button">返回首頁</button>
+              </div>
+            </div>
+            <div id="formal-match-substitution-menu" hidden>
+              <h2>球員換人</h2>
+              <div id="formal-match-sub-jobs" class="formal-match-sub-jobs" aria-label="選擇場上 Job"></div>
+              <section class="formal-match-current-player" aria-labelledby="formal-match-current-player-title">
+                <h3 id="formal-match-current-player-title">目前場上球員</h3>
+                <div id="formal-match-current-player"></div>
+              </section>
+              <section class="formal-match-bench" aria-labelledby="formal-match-bench-title">
+                <h3 id="formal-match-bench-title">可替換球員</h3>
+                <div id="formal-match-sub-list" class="formal-match-sub-list"></div>
+              </section>
+              <p>本局剩餘換人次數：<b id="formal-match-sub-remaining">6</b> 次</p>
+              <button id="formal-match-substitute" class="primary-button formal-match-sub-confirm" type="button" disabled>確認換人</button>
+              <button id="formal-match-sub-back" class="formal-match-link-button" type="button">返回暫停選單</button>
+              <p id="formal-match-substitution-notice" class="formal-match-substitution-notice" aria-live="polite"></p>
+            </div>
+            <div id="formal-match-exit-confirm" hidden>
+              <h2>返回首頁</h2>
+              <p>確定離開目前比賽並返回首頁？</p>
+              <div class="formal-match-pause-actions">
+                <button id="formal-match-exit-confirm-button" class="primary-button" type="button">確認</button>
+                <button id="formal-match-exit-cancel" class="secondary-button" type="button">取消</button>
+              </div>
+            </div>
+          </section>
+        </div>
       </section>
 
       <section id="simulator-view" class="simulator-view" aria-labelledby="simulator-title" hidden>

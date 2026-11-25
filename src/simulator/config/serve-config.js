@@ -46,6 +46,22 @@ export const SERVE_QUALITY_MODIFIERS = Object.freeze({
 
 export const SERVE_TARGET_WEIGHTS = Object.freeze({ BACK: 80, FRONT: 20 });
 
+export const SERVE_FLIGHT_DECELERATION = Object.freeze({
+  SLOW: 0.40,
+  NORMAL: 0.30,
+  FAST: 0.20,
+  ULTRA_FAST: 0.10,
+});
+
+// 發球專用初始水平速度（world px／秒）。前三級以 700 world px 的減速後
+// 完整飛行時間 1.00／0.80／0.65 秒反推；ULTRA_FAST 保留既有 0.45 秒基準。
+export const SERVE_INITIAL_HORIZONTAL_SPEED = Object.freeze({
+  SLOW: 875,
+  NORMAL: 700 / 0.68,
+  FAST: 700 / 0.585,
+  ULTRA_FAST: 700 / 0.45,
+});
+
 export const SERVE_GEOMETRY_CONFIG = Object.freeze({
   outsideBaselineDistance: 105,
   tossForwardDistance: 64,

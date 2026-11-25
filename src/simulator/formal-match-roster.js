@@ -66,6 +66,22 @@ export class FormalMatchRoster {
   }
 
   substitute({ team, job, playerInId }) {
+    this.validateSubstitution({ team, job, playerInId });
+    const outgoingId = this.active.HOME[job];
+    const starterId = this.definitions.HOME.starters[job];
+    if (outgoingId === starterId) {
+      this.pairs.set(starterId, playerInId);
+      this.reversePairs.set(playerInId, starterId);
+    } else {
+      this.returnedStarters.add(starterId);
+    }
+    this.active.HOME[job] = playerInId;
+    this.substitutionCount.HOME += 1;
+    return Object.freeze({ team, job, playerOutId: outgoingId, playerInId,
+      count: this.substitutionCount.HOME });
+  }
+
+  validateSubstitution({ team, job, playerInId }) {
     if (team !== "HOME") throw new Error("AWAY 為固定六人，不允許換人。");
     if (!FORMAL_RALLY_JOBS.includes(job)) throw new RangeError("換人 Job 不合法。 ");
     if (this.substitutionCount.HOME >= 6) throw new Error("本局 HOME 已達六次換人上限。");
@@ -81,20 +97,23 @@ export class FormalMatchRoster {
         throw new Error("替補球員已與其他先發配對。");
       }
       if (this.returnedStarters.has(starterId)) throw new Error("先發球員回場後不得再次被換下。");
-      this.pairs.set(starterId, playerInId);
-      this.reversePairs.set(playerInId, starterId);
     } else {
       const pairedStarter = this.reversePairs.get(outgoingId);
       if (pairedStarter !== playerInId || playerInId !== starterId) {
         throw new Error("替補退場時只能由原配對先發球員回場。");
       }
       if (this.returnedStarters.has(starterId)) throw new Error("先發球員每局只能回場一次。");
-      this.returnedStarters.add(starterId);
     }
-    this.active.HOME[job] = playerInId;
-    this.substitutionCount.HOME += 1;
-    return Object.freeze({ team, job, playerOutId: outgoingId, playerInId,
-      count: this.substitutionCount.HOME });
+    return true;
+  }
+
+  getEligibleSubstituteIds(job) {
+    return Object.freeze(this.definitions.HOME.players
+      .filter((player) => {
+        try { this.validateSubstitution({ team: "HOME", job, playerInId: player.playerId }); return true; }
+        catch { return false; }
+      })
+      .map((player) => player.playerId));
   }
 
   getActiveTeams({ morale = { HOME: 30, AWAY: 30 } } = {}) {
@@ -112,7 +131,9 @@ export class FormalMatchRoster {
       [team, this.definitions[team].starters]))),
     substitutionCount: Object.freeze({ ...this.substitutionCount }),
     homePlayers: this.definitions.HOME.players,
-    awayPlayers: this.definitions.AWAY.players });
+    awayPlayers: this.definitions.AWAY.players,
+    eligibleSubstitutes: Object.freeze(Object.fromEntries(FORMAL_RALLY_JOBS.map((job) =>
+      [job, this.getEligibleSubstituteIds(job)]))) });
   }
 }
 

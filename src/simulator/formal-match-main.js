@@ -2,11 +2,13 @@ import { FormalMatchSession, FORMAL_MATCH_STATES } from "./formal-match-session.
 import { FormalMatchRenderer } from "./formal-match-renderer.js";
 import { createFormalMatchTestTeams } from "./formal-match-test-data.js";
 import { createMatchSeedSource } from "./match-seed.js";
-import { resolveTacticCard } from "./formal-tactics.js";
 import { FORMAL_MATCH_VISUALS } from "./config/formal-match-renderer-config.js";
 import { createPlayerAvatarElement } from "../display/player-avatar.js";
+import { createPlayerAbilitiesElement } from "../match/lineup-ui.js";
 
-const JOBS = Object.freeze(["S", "OH1", "MB1", "OP", "OH2", "MB2"]);
+const JOBS = Object.freeze(["S", "OH1", "OH2", "OP", "MB1", "MB2"]);
+const BOUNDARY_STATES = Object.freeze([FORMAL_MATCH_STATES.RALLY_ENDED,
+  FORMAL_MATCH_STATES.BETWEEN_SETS]);
 
 export function resolveFormalTeamNames(teams) {
   return Object.freeze(Object.fromEntries(["HOME", "AWAY"].map((team) => [team,
@@ -15,46 +17,53 @@ export function resolveFormalTeamNames(teams) {
 
 function cloneTeams(teams) {
   return Object.fromEntries(["HOME", "AWAY"].map((team) => [team, {
+    ...(teams[team].name ? { name: teams[team].name } : {}),
+    ...(teams[team].teamName ? { teamName: teams[team].teamName } : {}),
     players: teams[team].players.map((player) => ({ ...player, abilities: { ...player.abilities } })),
     starters: { ...teams[team].starters },
   }]));
 }
 
-function statusLabel(status) {
-  return ({ NOT_STARTED: "尚未開始", RALLY_RUNNING: "Rally 進行中", RALLY_ENDED: "Rally 結束",
-    BETWEEN_SETS: "局間", PAUSED: "已暫停", MATCH_ENDED: "比賽結束", ABORTED: "異常中止" })[status] ?? status;
-}
-
 function rallyMessage(snapshot) {
   const result = snapshot.rallyResult;
   if (result) return `${result.scoringTeam} 得分｜${result.reason}`;
-  const event = snapshot.rally?.events?.at(-1);
-  if (!event) return "等待比賽開始。";
-  return `${event.team ? `${event.team}｜` : ""}${event.type}`;
+  if (snapshot.status === FORMAL_MATCH_STATES.MATCH_ENDED) return "比賽已結束。";
+  if (snapshot.status === FORMAL_MATCH_STATES.PAUSED) return "比賽暫停中。";
+  return "即時播報功能準備中。";
 }
 
 export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTestTeams(),
   seed = null, seedFactory } = {}) {
   if (!root || typeof onExit !== "function") throw new TypeError("正式比賽頁需要 root 與 onExit。 ");
   const renderer = new FormalMatchRenderer({ root });
-  const teamNames = resolveFormalTeamNames(teams);
+  let teamNames = resolveFormalTeamNames(teams);
   const controls = {
-    start: root.querySelector("#formal-match-start"), next: root.querySelector("#formal-match-next"),
-    auto: root.querySelector("#formal-match-auto"), restart: root.querySelector("#formal-match-restart"),
-    back: root.querySelector("#formal-match-back"), pause: root.querySelector("#formal-match-pause"),
-    job: root.querySelector("#formal-match-sub-job"), player: root.querySelector("#formal-match-sub-player"),
-    substitute: root.querySelector("#formal-match-substitute"), tactics: root.querySelector("#formal-match-tactics"),
-    substituteAvatar: root.querySelector("#formal-match-sub-avatar"),
+    pause: root.querySelector("#formal-match-pause"),
+    resume: root.querySelector("#formal-match-resume"),
+    openSubstitution: root.querySelector("#formal-match-open-substitution"),
+    substitutionBack: root.querySelector("#formal-match-sub-back"),
+    substitute: root.querySelector("#formal-match-substitute"),
+    exit: root.querySelector("#formal-match-exit"),
+    exitConfirm: root.querySelector("#formal-match-exit-confirm-button"),
+    exitCancel: root.querySelector("#formal-match-exit-cancel"),
   };
   const fields = Object.fromEntries(["team-home", "team-away", "sets-score", "score-home", "score-away",
-    "message", "morale", "sub-count", "diagnostics", "result"]
+    "message", "sub-remaining", "result", "sub-jobs", "current-player", "sub-list",
+    "substitution-notice"]
     .map((name) => [name, root.querySelector(`#formal-match-${name}`)]));
+  const pauseOverlay = root.querySelector("#formal-match-pause-overlay");
+  const pauseMenu = root.querySelector("#formal-match-pause-menu");
+  const substitutionMenu = root.querySelector("#formal-match-substitution-menu");
+  const exitConfirmMenu = root.querySelector("#formal-match-exit-confirm");
   let match = null;
   let frameId = null;
   let autoTimer = null;
   let lastTimestamp = null;
-  let autoplay = false;
   let visible = false;
+  let pauseRequested = false;
+  let pauseMenuOpen = false;
+  let selectedSubstitutionJob = "S";
+  let selectedSubstituteId = null;
   let configuredTeams = cloneTeams(teams);
   const seedSource = createMatchSeedSource({ fixedSeed: seed,
     ...(seedFactory ? { randomSeed: seedFactory } : {}) });
@@ -71,43 +80,69 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     autoTimer = null;
   }
 
-  function renderTactics(snapshot) {
-    controls.tactics.replaceChildren();
-    for (const cardId of snapshot.tactics.hands.HOME ?? []) {
-      const card = resolveTacticCard(cardId);
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "secondary-button formal-match-tactic";
-      button.dataset.cardId = cardId;
-      button.textContent = card.name;
-      button.title = card.kind === "MORALE" ? `立即增加士氣 ${card.moraleDelta}`
-        : card.kind === "ABILITY" ? "下一球提升接發能力" : "下一球影響攻擊選擇";
-      button.disabled = !snapshot.operations.canActivateTactic;
-      controls.tactics.append(button);
-    }
-    if (!controls.tactics.childElementCount) controls.tactics.textContent = "本局手牌已用完";
+  function setPauseMenu(open, view = "MAIN") {
+    pauseMenuOpen = open;
+    pauseOverlay.hidden = !open;
+    pauseMenu.hidden = !open || view !== "MAIN";
+    substitutionMenu.hidden = !open || view !== "SUBSTITUTION";
+    exitConfirmMenu.hidden = !open || view !== "EXIT_CONFIRM";
+    root.classList.toggle("is-paused", open);
+    if (open) ({ MAIN: controls.resume, SUBSTITUTION: fields["sub-jobs"]
+      .querySelector("button"), EXIT_CONFIRM: controls.exitCancel })[view]?.focus({ preventScroll: true });
+  }
+
+  function createSubstitutionPlayerCard(player, { selectable = false, selected = false } = {}) {
+    const element = document.createElement(selectable ? "button" : "article");
+    if (selectable) element.type = "button";
+    element.className = "formal-match-sub-player-card";
+    if (selected) element.classList.add("is-selected");
+    if (selectable) element.dataset.playerId = player.playerId;
+    const identity = document.createElement("span");
+    identity.className = "player-option__identity";
+    identity.append(createPlayerAvatarElement(player, "player-avatar"));
+    const text = document.createElement("span");
+    const name = document.createElement("strong");
+    name.textContent = player.name;
+    const position = document.createElement("small");
+    position.textContent = `原始位置 ${player.position}`;
+    text.append(name, position);
+    identity.append(text);
+    element.append(identity, createPlayerAbilitiesElement(player));
+    return element;
   }
 
   function renderSubstitution(snapshot) {
     const roster = snapshot.roster;
-    const selectedJob = JOBS.includes(controls.job.value) ? controls.job.value : "S";
-    controls.job.value = selectedJob;
-    const activeIds = new Set(Object.values(roster.active.HOME));
-    const currentValue = controls.player.value;
-    controls.player.replaceChildren();
-    for (const player of roster.homePlayers) {
-      if (activeIds.has(player.playerId)) continue;
-      const option = document.createElement("option");
-      option.value = player.playerId;
-      option.textContent = `${player.name}（${player.position}）`;
-      controls.player.append(option);
+    if (!JOBS.includes(selectedSubstitutionJob)) selectedSubstitutionJob = "S";
+    fields["sub-jobs"].replaceChildren(...JOBS.map((job) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "formal-match-sub-job";
+      if (job === selectedSubstitutionJob) button.classList.add("is-selected");
+      button.dataset.job = job;
+      button.textContent = job;
+      return button;
+    }));
+    const currentPlayer = roster.homePlayers.find((player) =>
+      player.playerId === roster.active.HOME[selectedSubstitutionJob]);
+    fields["current-player"].replaceChildren(createSubstitutionPlayerCard(currentPlayer));
+    const eligibleIds = new Set(roster.eligibleSubstitutes[selectedSubstitutionJob] ?? []);
+    if (!eligibleIds.has(selectedSubstituteId)) selectedSubstituteId = null;
+    const eligiblePlayers = roster.homePlayers.filter((player) => eligibleIds.has(player.playerId));
+    if (eligiblePlayers.length) {
+      fields["sub-list"].replaceChildren(...eligiblePlayers.map((player) =>
+        createSubstitutionPlayerCard(player, { selectable: true,
+          selected: player.playerId === selectedSubstituteId })));
+    } else {
+      const empty = document.createElement("p");
+      empty.className = "formal-match-sub-empty";
+      empty.textContent = "目前沒有符合既有換人規則的可替換球員。";
+      fields["sub-list"].replaceChildren(empty);
     }
-    if ([...controls.player.options].some((option) => option.value === currentValue)) controls.player.value = currentValue;
-    const selectedPlayer = roster.homePlayers.find((player) => player.playerId === controls.player.value);
-    controls.substituteAvatar.replaceChildren(createPlayerAvatarElement(selectedPlayer,
-      "formal-match-sub-avatar__image"));
-    controls.substitute.disabled = !snapshot.operations.canSubstitute || !controls.player.value;
-    fields["sub-count"].textContent = `${snapshot.roster.substitutionCount.HOME}／6`;
+    controls.substitute.disabled = !snapshot.operations.canSubstitute || !selectedSubstituteId
+      || !eligibleIds.has(selectedSubstituteId);
+    const used = snapshot.roster.substitutionCount.HOME;
+    fields["sub-remaining"].textContent = String(Math.max(0, 6 - used));
   }
 
   function renderMatch() {
@@ -118,26 +153,13 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     fields["sets-score"].textContent = `${snapshot.setsWon.HOME}:${snapshot.setsWon.AWAY}`;
     fields["score-home"].textContent = String(snapshot.setScores.HOME);
     fields["score-away"].textContent = String(snapshot.setScores.AWAY);
-    fields.message.textContent = `${statusLabel(snapshot.status)}｜${rallyMessage(snapshot)}`;
-    fields.morale.textContent = `HOME ${snapshot.morale.HOME}｜AWAY ${snapshot.morale.AWAY}`;
-    fields.diagnostics.textContent = JSON.stringify({ seed: snapshot.seed,
-      rallySeed: snapshot.currentRallySeed, rotations: snapshot.rotations,
-      status: snapshot.status, operations: snapshot.operations,
-      rallyPhase: snapshot.rally?.rallyPhase, receiveQuality: snapshot.rally?.receiveQuality?.quality ?? null,
-      setQuality: snapshot.rally?.setQuality?.quality ?? null,
-      attackQuality: snapshot.rally?.attackQuality ?? null }, null, 2);
+    fields.message.textContent = rallyMessage(snapshot);
     if (snapshot.rally) renderer.render(snapshot.rally, snapshot.rallyNumber);
-    controls.start.hidden = snapshot.status !== FORMAL_MATCH_STATES.NOT_STARTED;
-    controls.next.disabled = ![FORMAL_MATCH_STATES.RALLY_ENDED, FORMAL_MATCH_STATES.BETWEEN_SETS]
-      .includes(snapshot.status);
-    controls.next.hidden = snapshot.status === FORMAL_MATCH_STATES.MATCH_ENDED;
-    controls.auto.disabled = [FORMAL_MATCH_STATES.NOT_STARTED, FORMAL_MATCH_STATES.MATCH_ENDED,
-      FORMAL_MATCH_STATES.ABORTED, FORMAL_MATCH_STATES.PAUSED].includes(snapshot.status);
-    controls.auto.textContent = autoplay ? "停止自動播放" : "自動播放";
-    controls.pause.disabled = !(snapshot.operations.canPause || snapshot.operations.canResume);
-    controls.pause.textContent = snapshot.operations.canResume ? "恢復" : "暫停";
+    const ended = [FORMAL_MATCH_STATES.MATCH_ENDED, FORMAL_MATCH_STATES.ABORTED].includes(snapshot.status);
+    controls.pause.disabled = ended || snapshot.status === FORMAL_MATCH_STATES.NOT_STARTED
+      || pauseRequested || snapshot.status === FORMAL_MATCH_STATES.PAUSED;
+    controls.pause.textContent = pauseRequested ? "等待暫停…" : "暫停";
     renderSubstitution(snapshot);
-    renderTactics(snapshot);
     if (snapshot.matchResult) {
       fields.result.hidden = false;
       fields.result.textContent = `勝方 ${snapshot.matchResult.winner}｜局數 ${snapshot.matchResult.setsWon.HOME}：${snapshot.matchResult.setsWon.AWAY}｜${snapshot.matchResult.sets.map((set) => `${set.score.HOME}:${set.score.AWAY}`).join("、")}｜共 ${snapshot.matchResult.rallyCount} 球`;
@@ -147,12 +169,27 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     } else fields.result.hidden = true;
   }
 
+  function enterPauseAtBoundary() {
+    if (!match || pauseMenuOpen) return;
+    const snapshot = match.getSnapshot();
+    if (!BOUNDARY_STATES.includes(snapshot.status)) return;
+    stopAutoTimer();
+    match.pause("HOME");
+    pauseRequested = false;
+    fields["substitution-notice"].textContent = "";
+    setPauseMenu(true);
+    renderMatch();
+  }
+
   function scheduleAuto() {
     stopAutoTimer();
-    if (!autoplay || !match) return;
+    if (!match || pauseRequested || pauseMenuOpen) return;
     const status = match.getSnapshot().status;
-    if (![FORMAL_MATCH_STATES.RALLY_ENDED, FORMAL_MATCH_STATES.BETWEEN_SETS].includes(status)) return;
-    autoTimer = setTimeout(() => { autoTimer = null; startNextRally(); }, FORMAL_MATCH_VISUALS.rallyResultHoldMs);
+    if (!BOUNDARY_STATES.includes(status)) return;
+    autoTimer = setTimeout(() => {
+      autoTimer = null;
+      if (!pauseRequested && !pauseMenuOpen) startNextRally();
+    }, FORMAL_MATCH_VISUALS.rallyResultHoldMs);
   }
 
   function tick(timestamp) {
@@ -163,9 +200,14 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     lastTimestamp = timestamp;
     match.advance(delta);
     renderMatch();
-    if (match.getSnapshot().status === FORMAL_MATCH_STATES.RALLY_RUNNING) {
-      frameId = requestAnimationFrame(tick);
-    } else scheduleAuto();
+    const status = match.getSnapshot().status;
+    if (status === FORMAL_MATCH_STATES.RALLY_RUNNING) frameId = requestAnimationFrame(tick);
+    else if (status === FORMAL_MATCH_STATES.MATCH_ENDED || status === FORMAL_MATCH_STATES.ABORTED) {
+      pauseRequested = false;
+      setPauseMenu(false);
+      renderMatch();
+    } else if (pauseRequested) enterPauseAtBoundary();
+    else scheduleAuto();
   }
 
   function runCurrentRally() {
@@ -176,20 +218,11 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
 
   function startMatch() {
     stopFrame(); stopAutoTimer();
-    if (!match || match.getSnapshot().status !== FORMAL_MATCH_STATES.NOT_STARTED) {
-      match = createSession();
-    }
-    match.start();
-    renderer.resetRally(match.getSnapshot().rallyNumber);
-    renderMatch();
-    runCurrentRally();
-  }
-
-  function restartMatch() {
-    stopFrame(); stopAutoTimer();
-    autoplay = false;
+    pauseRequested = false;
+    setPauseMenu(false);
     match = createSession();
     match.start();
+    renderer.resetRally(match.getSnapshot().rallyNumber);
     renderMatch();
     runCurrentRally();
   }
@@ -201,9 +234,9 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   }
 
   function startNextRally() {
-    if (!match) return;
+    if (!match || pauseRequested || pauseMenuOpen) return;
     const status = match.getSnapshot().status;
-    if (![FORMAL_MATCH_STATES.RALLY_ENDED, FORMAL_MATCH_STATES.BETWEEN_SETS].includes(status)) return;
+    if (!BOUNDARY_STATES.includes(status)) return;
     match.advance(0);
     renderer.resetRally(match.getSnapshot().rallyNumber);
     renderMatch();
@@ -211,64 +244,96 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   }
 
   function reportError(error) {
+    fields["substitution-notice"].textContent = error instanceof Error ? error.message : String(error);
     renderMatch();
-    fields.message.textContent = error instanceof Error ? error.message : String(error);
   }
 
-  controls.start.addEventListener("click", startMatch, { signal: listeners.signal });
-  controls.next.addEventListener("click", startNextRally, { signal: listeners.signal });
-  controls.restart.addEventListener("click", restartMatch, { signal: listeners.signal });
-  controls.auto.addEventListener("click", () => {
-    autoplay = !autoplay;
-    if (!autoplay) stopAutoTimer(); else scheduleAuto();
+  function requestPause() {
+    if (!match || pauseRequested || pauseMenuOpen) return;
+    const status = match.getSnapshot().status;
+    if (status === FORMAL_MATCH_STATES.RALLY_RUNNING) {
+      pauseRequested = true;
+      controls.pause.disabled = true;
+      controls.pause.textContent = "等待暫停…";
+      return;
+    }
+    if (BOUNDARY_STATES.includes(status)) {
+      pauseRequested = true;
+      stopAutoTimer();
+      enterPauseAtBoundary();
+    }
+  }
+
+  controls.pause.addEventListener("click", requestPause, { signal: listeners.signal });
+  controls.resume.addEventListener("click", () => {
+    if (!match || match.getSnapshot().status !== FORMAL_MATCH_STATES.PAUSED) return;
+    match.resume();
+    pauseRequested = false;
+    setPauseMenu(false);
     renderMatch();
+    scheduleAuto();
   }, { signal: listeners.signal });
-  controls.pause.addEventListener("click", () => {
+  controls.openSubstitution.addEventListener("click", () => {
+    fields["substitution-notice"].textContent = "";
+    selectedSubstituteId = null;
+    renderSubstitution(match.getSnapshot());
+    setPauseMenu(true, "SUBSTITUTION");
+  }, { signal: listeners.signal });
+  controls.substitutionBack.addEventListener("click", () => setPauseMenu(true),
+    { signal: listeners.signal });
+  fields["sub-jobs"].addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-job]");
+    if (!button || !JOBS.includes(button.dataset.job)) return;
+    selectedSubstitutionJob = button.dataset.job;
+    selectedSubstituteId = null;
+    fields["substitution-notice"].textContent = "";
+    renderSubstitution(match.getSnapshot());
+  }, { signal: listeners.signal });
+  fields["sub-list"].addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-player-id]");
+    if (!button) return;
+    selectedSubstituteId = button.dataset.playerId;
+    fields["substitution-notice"].textContent = "";
+    renderSubstitution(match.getSnapshot());
+  }, { signal: listeners.signal });
+  controls.substitute.addEventListener("click", () => {
     try {
-      const snapshot = match?.getSnapshot();
-      if (!snapshot) return;
-      if (snapshot.status === FORMAL_MATCH_STATES.PAUSED) match.resume();
-      else { autoplay = false; stopAutoTimer(); match.pause("HOME"); }
+      match.substitute({ team: "HOME", job: selectedSubstitutionJob,
+        playerInId: selectedSubstituteId });
+      selectedSubstituteId = null;
+      fields["substitution-notice"].textContent = "換人完成；比賽仍維持暫停。";
       renderMatch();
     } catch (error) { reportError(error); }
   }, { signal: listeners.signal });
-  controls.substitute.addEventListener("click", () => {
-    try { match.substitute({ team: "HOME", job: controls.job.value,
-      playerInId: controls.player.value }); renderMatch(); } catch (error) { reportError(error); }
-  }, { signal: listeners.signal });
-  controls.player.addEventListener("change", renderMatch, { signal: listeners.signal });
-  controls.tactics.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-card-id]");
-    if (!button) return;
-    try { match.activateTactic({ team: "HOME", cardId: button.dataset.cardId }); renderMatch(); }
-    catch (error) { reportError(error); }
-  }, { signal: listeners.signal });
-  controls.back.addEventListener("click", () => { hide(); onExit(); }, { signal: listeners.signal });
+  controls.exit.addEventListener("click", () => setPauseMenu(true, "EXIT_CONFIRM"),
+    { signal: listeners.signal });
+  controls.exitCancel.addEventListener("click", () => setPauseMenu(true),
+    { signal: listeners.signal });
+  controls.exitConfirm.addEventListener("click", () => { hide(); onExit(); },
+    { signal: listeners.signal });
 
   function show() {
     visible = true;
     root.hidden = false;
-    if (!match) {
-      match = createSession();
-      renderMatch();
-    }
-    if (match.getSnapshot().status === FORMAL_MATCH_STATES.RALLY_RUNNING) runCurrentRally();
-    root.querySelector("#formal-match-title")?.focus({ preventScroll: true });
+    startMatch();
+    controls.pause.focus({ preventScroll: true });
   }
 
   function hide() {
     visible = false;
-    autoplay = false;
+    pauseRequested = false;
     stopFrame(); stopAutoTimer();
+    setPauseMenu(false);
     root.hidden = true;
   }
 
   function destroy() { hide(); listeners.abort(); renderer.destroy(); }
   function configureTeams(nextTeams) {
     configuredTeams = cloneTeams(nextTeams);
+    teamNames = resolveFormalTeamNames(configuredTeams);
     match = null;
     renderer.clear();
   }
-  return Object.freeze({ show, hide, destroy, restart: startMatch, configureTeams,
+  return Object.freeze({ show, hide, destroy, restart: startMatch, configureTeams, requestPause,
     getConfiguredTeams: () => cloneTeams(configuredTeams), getSession: () => match });
 }

@@ -99,7 +99,7 @@ function controlledFactory() {
 }
 
 const match = new FormalMatchSession({ teams: makeRoster(), seed: 3103,
-  rallyAdapterFactory: controlledFactory() });
+  rallyAdapterFactory: controlledFactory(), tacticsEnabled: true });
 match.start();
 match.advance(1 / 60);
 assert.equal(match.status, FORMAL_MATCH_STATES.RALLY_ENDED);
@@ -125,9 +125,9 @@ assert.deepEqual(match.teamMorale, { HOME: 36, AWAY: 24 });
 assert.equal(match.getRosterSnapshot().active.HOME.OH1, "HOME-OH1");
 
 const seedControlA = new FormalMatchSession({ teams: makeRoster(), seed: 777,
-  rallyAdapterFactory: controlledFactory() });
+  rallyAdapterFactory: controlledFactory(), tacticsEnabled: true });
 const seedControlB = new FormalMatchSession({ teams: makeRoster(), seed: 777,
-  rallyAdapterFactory: controlledFactory() });
+  rallyAdapterFactory: controlledFactory(), tacticsEnabled: true });
 seedControlA.start(); seedControlB.start();
 seedControlA.advance(1 / 60); seedControlB.advance(1 / 60);
 seedControlA.activateTactic({ team: "HOME", cardId: seedControlA.getSnapshot().tactics.hands.HOME[0] });

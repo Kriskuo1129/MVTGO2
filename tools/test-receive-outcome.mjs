@@ -48,7 +48,7 @@ assert.equal(error.result, RECEIVE_RESULTS.ERROR);
 assert.equal(error.qualityResult, undefined);
 
 const errorInput = { start: { x: 1500, y: 450, height: 80 },
-  incomingVelocity: { x: 900, y: -80 } };
+  incomingVelocity: { x: 900, y: -80, height: -120 } };
 const trajectoryA = createReceiveErrorTrajectory({ ...errorInput, random: createSeededRandom(1234) });
 const trajectoryB = createReceiveErrorTrajectory({ ...errorInput, random: createSeededRandom(1234) });
 assert.deepEqual(trajectoryA, trajectoryB);
@@ -62,6 +62,50 @@ assert.ok(homeError.target.x < homeError.start.x, "HOME 失控球必須往左後
 assert.ok(awayError.target.x > awayError.start.x, "AWAY 失控球必須往右後方飛。 ");
 assert.deepEqual(homeError.start, errorInput.start, "失控球必須從真實接觸點連續起飛。 ");
 assert.deepEqual(awayError.start, errorInput.start, "失控球必須從真實接觸點連續起飛。 ");
+
+function sequenceRandom(...values) {
+  let index = 0;
+  return () => values[index++];
+}
+
+const comparableRandom = () => sequenceRandom(0.5, 0.5, 0.5, 0.5);
+const speedCases = [300, 800, 1400].map((speed) => createReceiveErrorTrajectory({
+  start: errorInput.start, incomingVelocity: { x: speed, y: 0, height: 0 },
+  receivingTeam: "AWAY", random: comparableRandom(),
+}));
+assert.ok(speedCases[0].initialSpeed < speedCases[1].initialSpeed
+  && speedCases[1].initialSpeed < speedCases[2].initialSpeed,
+"慢速、中速、快速來球的失誤反彈速度必須依序增加。 ");
+for (const trajectory of speedCases) {
+  const horizontalSpeed = trajectory.distance / trajectory.duration;
+  const verticalSpeed = (-trajectory.start.height + 4 * trajectory.arcHeight)
+    / trajectory.duration;
+  assert.ok(Math.abs(Math.hypot(horizontalSpeed, verticalSpeed) - trajectory.initialSpeed) < 1e-9,
+    "HIGH_ARC 的距離、時間與弧高必須還原指定初始速度。 ");
+  assert.ok(trajectory.reboundMultiplier >= 0.4 && trajectory.reboundMultiplier <= 0.9);
+}
+assert.ok(speedCases[0].initialSpeed <= 300 * 0.9,
+  "慢速來球不得產生超過反彈倍率上限的高速噴球。 ");
+const nearStationary = createReceiveErrorTrajectory({ start: errorInput.start,
+  incomingVelocity: { x: 0, y: 0, height: 0 }, receivingTeam: "HOME",
+  random: comparableRandom() });
+assert.equal(nearStationary.initialSpeed, 140, "極低速接觸必須使用集中設定的最小失誤球速。 ");
+const outOfBounds = createReceiveErrorTrajectory({ start: { x: 100, y: 450, height: 80 },
+  incomingVelocity: { x: 1400, y: 0, height: 0 }, receivingTeam: "HOME",
+  random: sequenceRandom(0.5, 0.99, 0.5, 0.5) });
+assert.ok(outOfBounds.target.x < 0, "失誤反彈仍必須可能飛出場外。 ");
+const sideLeft = createReceiveErrorTrajectory({ ...errorInput, receivingTeam: "AWAY",
+  random: sequenceRandom(0, 0.5, 0.5, 0.5) });
+const sideRight = createReceiveErrorTrajectory({ ...errorInput, receivingTeam: "AWAY",
+  random: sequenceRandom(0.999, 0.5, 0.5, 0.5) });
+assert.ok(sideLeft.target.y < errorInput.start.y && sideRight.target.y > errorInput.start.y,
+  "失誤球必須保留左右側邊偏移。 ");
+let randomCalls = 0;
+createReceiveErrorTrajectory({ ...errorInput, receivingTeam: "HOME", random: () => {
+  randomCalls += 1;
+  return 0.5;
+} });
+assert.equal(randomCalls, 4, "失誤球路須維持既有 RNG 呼叫數量。 ");
 
 function runError(fps) {
   const simulator = new SixPlayerReceiveSimulator({ random: () => 0.999 });

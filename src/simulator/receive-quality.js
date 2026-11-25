@@ -125,12 +125,30 @@ export function createReceiveErrorTrajectory({
   const backwardAngle = receivingTeam === "HOME" ? Math.PI
     : receivingTeam === "AWAY" ? 0 : incomingAngle + Math.PI;
   const angle = backwardAngle + deflection;
-  const distance = config.minimumDistance
-    + readRandom(random) * (config.maximumDistance - config.minimumDistance);
-  const duration = config.minimumDuration
+  const reboundMultiplier = config.minimumReboundMultiplier
+    + readRandom(random) * (config.maximumReboundMultiplier - config.minimumReboundMultiplier);
+  const incomingSpeed = Math.hypot(incomingVelocity.x, incomingVelocity.y,
+    incomingVelocity.height ?? 0);
+  const initialSpeed = Math.min(config.maximumOutputSpeed,
+    Math.max(config.minimumOutputSpeed, incomingSpeed * reboundMultiplier));
+  const requestedDuration = config.minimumDuration
     + readRandom(random) * (config.maximumDuration - config.minimumDuration);
-  const arcHeight = config.minimumArcHeight
-    + readRandom(random) * (config.maximumArcHeight - config.minimumArcHeight);
+  const verticalSpeedRatio = config.minimumVerticalSpeedRatio
+    + readRandom(random) * (config.maximumVerticalSpeedRatio - config.minimumVerticalSpeedRatio);
+  const initialVerticalSpeed = initialSpeed * verticalSpeedRatio;
+  const horizontalSpeed = Math.sqrt(Math.max(0,
+    initialSpeed ** 2 - initialVerticalSpeed ** 2));
+  const minimumDistanceDuration = config.minimumDistance / Math.max(horizontalSpeed, 1e-9);
+  const maximumDistanceDuration = config.maximumDistance / Math.max(horizontalSpeed, 1e-9);
+  const minimumDuration = Math.max(config.minimumDuration, minimumDistanceDuration);
+  const maximumDuration = Math.min(config.maximumDuration, maximumDistanceDuration);
+  const duration = minimumDuration <= maximumDuration
+    ? Math.min(maximumDuration, Math.max(minimumDuration, requestedDuration))
+    : config.maximumDuration;
+  const distance = horizontalSpeed * duration;
+  // HIGH_ARC 在起點的垂直速度為 (-start.height + 4 * arcHeight) / duration。
+  // 由已決定的初始垂直速度反推 arcHeight，讓參數化球路的實際初速與反彈倍率一致。
+  const arcHeight = (initialVerticalSpeed * duration + start.height) / 4;
   return Object.freeze({
     start: Object.freeze({ ...start }),
     target: Object.freeze({
@@ -142,6 +160,11 @@ export function createReceiveErrorTrajectory({
     arcHeight,
     directionRadians: angle,
     distance,
+    incomingSpeed,
+    reboundMultiplier,
+    initialSpeed,
+    horizontalSpeed,
+    initialVerticalSpeed,
   });
 }
 

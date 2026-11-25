@@ -1,11 +1,13 @@
 import { getAttackSpeedWeights } from "./attack-resolution.js";
-import { getSpikeReferenceSpeed, selectWeighted } from "./attack-quality.js";
+import { selectWeighted } from "./attack-quality.js";
 import { sampleUniformQuadrilateral } from "./attack-resolution.js";
 import { SPIKE_COURT_V1 } from "./spike-court.js";
 import {
   LEGACY_SERVE_TYPES,
   SERVE_ACTION_TIMING,
   SERVE_GEOMETRY_CONFIG,
+  SERVE_FLIGHT_DECELERATION,
+  SERVE_INITIAL_HORIZONTAL_SPEED,
   SERVE_PROFILES,
   SERVE_QUALITY_MODIFIERS,
   SERVE_TARGET_WEIGHTS,
@@ -17,6 +19,8 @@ export const LEGACY_SERVE_TYPE_MAP = LEGACY_SERVE_TYPES;
 export const SERVE_PHASE_TIMING = SERVE_ACTION_TIMING;
 export const SERVE_TYPE_CONFIG = SERVE_PROFILES;
 export const SERVE_TARGET_ZONE_WEIGHTS = SERVE_TARGET_WEIGHTS;
+export const SERVE_SPEED_DECELERATION = SERVE_FLIGHT_DECELERATION;
+export const SERVE_SPEED_REFERENCE = SERVE_INITIAL_HORIZONTAL_SPEED;
 
 const mirrorX = (x, court = SPIKE_COURT_V1) => court.world.width - x;
 const normalize = (weights) => {
@@ -69,6 +73,30 @@ export function getServeSpeedWeights(ability, serveTypeInput) {
     FAST: normalized.FAST * (100 - ultra) / 100,
     ULTRA_FAST: ultra,
   });
+}
+
+export function getServeFlightDeceleration(speedLevel) {
+  const deceleration = SERVE_SPEED_DECELERATION[speedLevel];
+  if (!Number.isFinite(deceleration)) throw new RangeError(`不支援的發球速度等級：${speedLevel}`);
+  return deceleration;
+}
+
+export function getServeInitialHorizontalSpeed(speedLevel) {
+  const speed = SERVE_SPEED_REFERENCE[speedLevel];
+  if (!(speed > 0) || !Number.isFinite(speed)) {
+    throw new RangeError(`不支援的發球速度等級：${speedLevel}`);
+  }
+  return speed;
+}
+
+export function getDeceleratedServeDuration(originalDuration, deceleration) {
+  if (!(originalDuration > 0) || !Number.isFinite(originalDuration)) {
+    throw new RangeError("原始發球飛行時間必須是正有限數。 ");
+  }
+  if (!Number.isFinite(deceleration) || deceleration < 0 || deceleration >= 1) {
+    throw new RangeError("發球減速幅度必須介於 0（含）與 1（不含）。 ");
+  }
+  return originalDuration / (1 - deceleration / 2);
 }
 
 export function getServePosition(team, y = 450, court = SPIKE_COURT_V1) {
@@ -150,10 +178,13 @@ export function resolveServeLaunch({ team, server, random, manualTarget = null,
     + (team === "HOME" ? 1 : -1) * SERVE_GEOMETRY_CONFIG.tossForwardDistance, y: position.y,
     height: config.contactHeight });
   const distance = Math.hypot(target.x - contact.x, target.y - contact.y);
-  const duration = distance / getSpikeReferenceSpeed(speedLevel);
+  const originalDuration = distance / getServeInitialHorizontalSpeed(speedLevel);
+  const pathDeceleration = getServeFlightDeceleration(speedLevel);
+  const duration = getDeceleratedServeDuration(originalDuration, pathDeceleration);
   return Object.freeze({ team, serverId: server.id, serveType, quality, qualityWeights,
     ability: server.serveAbility, speedLevel, speedWeights: weights, targetZone, start: contact, contact,
     target: Object.freeze({ ...target, height: SERVE_GEOMETRY_CONFIG.targetHeight }), duration,
+    originalDuration, pathDeceleration,
     arcHeight: config.arcHeight + (random() * 2 - 1) * SERVE_GEOMETRY_CONFIG.arcVariance
       * qualityModifier.arcVariance });
 }

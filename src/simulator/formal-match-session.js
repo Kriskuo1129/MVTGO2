@@ -38,6 +38,7 @@ function setHasWinner(scores, target) {
 export class FormalMatchSession {
   constructor({ teams, seed = 1, rallyAdapterFactory = createFormalRallyAdapter,
     parameters, fixedStep, formationLibrary,
+    tacticsEnabled = false,
     maximumRallySimulationTime = FORMAL_MATCH_RULES.maximumRallySimulationTime,
     maximumMatchRallies = FORMAL_MATCH_RULES.maximumMatchRallies } = {}) {
     this.roster = createFormalMatchRoster(teams);
@@ -53,6 +54,7 @@ export class FormalMatchSession {
     this.adapterOptions = Object.freeze({ parameters, fixedStep, formationLibrary });
     this.maximumRallySimulationTime = maximumRallySimulationTime;
     this.maximumMatchRallies = maximumMatchRallies;
+    this.tacticsEnabled = tacticsEnabled === true;
     this.reset();
   }
 
@@ -82,7 +84,8 @@ export class FormalMatchSession {
     this.fault = null;
     this.usedRallySeeds = new Set();
     this.random = createSeededRandom(this.matchSeed);
-    this.tacticRandom = createSeededRandom((this.matchSeed ^ 0xa5a5f00d) >>> 0);
+    this.tacticRandom = this.tacticsEnabled
+      ? createSeededRandom((this.matchSeed ^ 0xa5a5f00d) >>> 0) : null;
     this.roster.resetSet();
     return this.getSnapshot();
   }
@@ -114,8 +117,9 @@ export class FormalMatchSession {
     this.rotations = { HOME: "R1", AWAY: "R1" };
     this.setRallyNumber = 0;
     this.roster.resetSet();
-    this.tacticHands = { HOME: drawTacticHand(this.tacticRandom),
-      AWAY: drawTacticHand(this.tacticRandom) };
+    this.tacticHands = this.tacticsEnabled
+      ? { HOME: drawTacticHand(this.tacticRandom), AWAY: drawTacticHand(this.tacticRandom) }
+      : { HOME: Object.freeze([]), AWAY: Object.freeze([]) };
     this.tacticUses = { HOME: 0, AWAY: 0 };
     this.pendingTactic = null;
     if (setNumber === 1) {
@@ -141,7 +145,7 @@ export class FormalMatchSession {
     this.rallyNumber += 1;
     this.setRallyNumber += 1;
     this.currentRallySeed = this.nextRallySeed();
-    const activeTactic = this.pendingTactic;
+    const activeTactic = this.tacticsEnabled ? this.pendingTactic : null;
     this.currentRallyTactics = { HOME: activeTactic?.team === "HOME"
       ? createRallyTacticEffect(activeTactic.cardId) : null,
     AWAY: activeTactic?.team === "AWAY" ? createRallyTacticEffect(activeTactic.cardId) : null };
@@ -275,6 +279,7 @@ export class FormalMatchSession {
   }
 
   activateTactic({ team, cardId }) {
+    if (!this.tacticsEnabled) throw new Error("正式比賽已停用戰術卡。 ");
     if (!TEAMS.includes(team)) throw new RangeError("戰術隊伍必須為 HOME 或 AWAY。 ");
     if (this.operationBoundaryState() !== FORMAL_MATCH_STATES.RALLY_ENDED) {
       throw new Error("戰術卡只能在同一局的下一球開始前使用。 ");
@@ -308,7 +313,7 @@ export class FormalMatchSession {
     return Object.freeze({ canPause: boundary && this.status !== FORMAL_MATCH_STATES.PAUSED,
       canResume: this.status === FORMAL_MATCH_STATES.PAUSED,
       canSubstitute: rallyBoundary && this.roster.substitutionCount.HOME < 6,
-      canActivateTactic: rallyBoundary && !this.pendingTactic });
+      canActivateTactic: this.tacticsEnabled && rallyBoundary && !this.pendingTactic });
   }
 
   finishSet(winner, targetPoints) {
@@ -355,7 +360,8 @@ export class FormalMatchSession {
       rally: this.getRallySnapshot(), rallyResult: this.getRallyResult(),
       rallyResults: this.getRallyResults(), setResults: this.getSetResults(), matchResult: this.matchResult,
       morale: freezeScores(this.teamMorale), streak: Object.freeze({ ...this.streak }),
-      tactics: Object.freeze({ hands: Object.freeze({ ...this.tacticHands }),
+      tactics: Object.freeze({ enabled: this.tacticsEnabled,
+        hands: Object.freeze({ ...this.tacticHands }),
         uses: Object.freeze({ ...this.tacticUses }), pending: this.pendingTactic,
         current: Object.freeze({ ...this.currentRallyTactics }) }),
       roster: this.getRosterSnapshot(), operations: this.getOperationAvailability(),

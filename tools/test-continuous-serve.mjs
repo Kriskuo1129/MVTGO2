@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { ContinuousRallySimulator } from "../src/simulator/continuous-rally-simulator.js";
 import { getServeSpeedWeights, getServePosition, normalizeServeType,
-  resolveServeLaunch, SERVE_TARGET_ZONE_WEIGHTS, SIMULATOR_SERVE_TYPES } from "../src/simulator/serve-system.js";
-import { createSeededRandom } from "../src/simulator/attack-quality.js";
+  getDeceleratedServeDuration, getServeFlightDeceleration, resolveServeLaunch,
+  getServeInitialHorizontalSpeed,
+  SERVE_TARGET_ZONE_WEIGHTS, SIMULATOR_SERVE_TYPES } from "../src/simulator/serve-system.js";
+import { createSimulatorBall, getBallPathProgress, getBallTimeProgress,
+  getSimulatorBallVelocity, launchSimulatorBall, sampleSimulatorBall } from "../src/simulator/ball.js";
+import { createSeededRandom, getSpikeReferenceSpeed } from "../src/simulator/attack-quality.js";
 import { SPIKE_COURT_V1 } from "../src/simulator/spike-court.js";
 
 for (const ability of [1, 44, 45, 79, 80, 99]) for (const serveType of Object.values(SIMULATOR_SERVE_TYPES)) {
@@ -19,6 +23,66 @@ assert.ok(Math.abs(getServeSpeedWeights(99, SIMULATOR_SERVE_TYPES.JUMP).ULTRA_FA
 assert.equal(normalizeServeType("一般"), "STANDING");
 assert.equal(normalizeServeType("跳飄"), "JUMP_FLOAT");
 assert.equal(normalizeServeType("跳發"), "JUMP");
+
+const expectedDeceleration = { SLOW: 0.40, NORMAL: 0.30, FAST: 0.20, ULTRA_FAST: 0.10 };
+const measuredFlightProfiles = {};
+for (const [speedLevel, deceleration] of Object.entries(expectedDeceleration)) {
+  assert.equal(getServeFlightDeceleration(speedLevel), deceleration);
+  const originalDuration = 1;
+  const duration = getDeceleratedServeDuration(originalDuration, deceleration);
+  const referenceSpeed = getServeInitialHorizontalSpeed(speedLevel);
+  assert.ok(Math.abs(duration - 1 / (1 - deceleration / 2)) < 1e-12);
+  const ball = createSimulatorBall({ x: 0, y: 0, height: 100 });
+  launchSimulatorBall(ball, { start: { x: 0, y: 0, height: 100 },
+    target: { x: referenceSpeed, y: 0, height: 30 }, duration, arcHeight: 250,
+    pathDeceleration: deceleration });
+  const startVelocity = getSimulatorBallVelocity(ball, 0);
+  const endVelocity = getSimulatorBallVelocity(ball, duration);
+  const startHorizontalSpeed = Math.hypot(startVelocity.x, startVelocity.y);
+  const endHorizontalSpeed = Math.hypot(endVelocity.x, endVelocity.y);
+  assert.ok(Math.abs(startHorizontalSpeed - referenceSpeed / originalDuration) < 1e-9,
+    `${speedLevel} 初始水平速度必須等於舊模型。`);
+  assert.ok(Math.abs(endHorizontalSpeed / startHorizontalSpeed - (1 - deceleration)) < 1e-12,
+    `${speedLevel} 末速保留比例不正確。`);
+  let previousProgress = -Infinity;
+  for (let sampleIndex = 0; sampleIndex <= 100; sampleIndex += 1) {
+    const u = sampleIndex / 100;
+    const progress = getBallPathProgress(u, deceleration);
+    assert.ok(progress >= previousProgress && progress >= 0 && progress <= 1);
+    previousProgress = progress;
+    assert.ok(Math.abs(getBallTimeProgress(progress, deceleration) - u) < 1e-10);
+  }
+  for (const pathProgress of [0, 0.25, 0.5, 0.75, 1]) {
+    const adjusted = sampleSimulatorBall(ball,
+      getBallTimeProgress(pathProgress, deceleration) * duration);
+    const linear = createSimulatorBall({ x: 0, y: 0, height: 100 });
+    launchSimulatorBall(linear, { start: ball.start, target: ball.target,
+      duration: originalDuration, arcHeight: ball.arcHeight });
+    const baseline = sampleSimulatorBall(linear, pathProgress * originalDuration);
+    assert.ok(Math.abs(adjusted.x - baseline.x) < 1e-9
+      && Math.abs(adjusted.y - baseline.y) < 1e-9
+      && Math.abs(adjusted.height - baseline.height) < 1e-9,
+    `${speedLevel} 必須只重參數化時間，不可改變球路幾何。`);
+  }
+  measuredFlightProfiles[speedLevel] = { duration, startHorizontalSpeed, endHorizontalSpeed };
+}
+assert.equal(getBallPathProgress(0.37, 0), 0.37);
+assert.equal(getBallTimeProgress(0.37, 0), 0.37);
+const expectedServeTimesAt700 = { SLOW: 1, NORMAL: 0.8, FAST: 0.65,
+  ULTRA_FAST: getDeceleratedServeDuration(0.45, 0.1) };
+for (const [speedLevel, expectedDuration] of Object.entries(expectedServeTimesAt700)) {
+  const deceleration = getServeFlightDeceleration(speedLevel);
+  const initialSpeed = getServeInitialHorizontalSpeed(speedLevel);
+  const actualDuration = getDeceleratedServeDuration(700 / initialSpeed, deceleration);
+  assert.ok(Math.abs(actualDuration - expectedDuration) < 1e-12,
+    `${speedLevel} 的 700 單位完整發球時間不正確。`);
+}
+for (const [speedLevel, flightTime] of Object.entries({
+  SLOW: 1.2, NORMAL: 0.9, FAST: 0.65, ULTRA_FAST: 0.45,
+})) {
+  assert.equal(getSpikeReferenceSpeed(speedLevel), 700 / flightTime,
+    `發球專用速度不得改變 ${speedLevel} 攻擊速度基準。`);
+}
 
 for (const team of ["HOME", "AWAY"]) {
   const counts = { BACK: 0, FRONT: 0 };
@@ -87,10 +151,54 @@ function complete({ team = "HOME", seed = 7, fps = 60 } = {}) {
   return simulator.getSnapshot();
 }
 
+function firstReceiveOutcome(fps) {
+  const simulator = new ContinuousRallySimulator({ seed: 1, servingTeam: "HOME" });
+  simulator.launch();
+  let phaseStartPreparation = null;
+  for (let frame = 0; frame < fps * 10 && !simulator.receiveOutcome; frame += 1) {
+    const snapshot = simulator.updateFrame(1 / fps);
+    if (phaseStartPreparation === null && snapshot.rallyPhase === "RECEIVE") {
+      phaseStartPreparation = snapshot.players.find((entry) =>
+        entry.id === snapshot.primaryReceiverId)?.receivePreparationTime;
+    }
+  }
+  assert.ok(simulator.receiveOutcome, "固定 Seed 必須完成第一次接球判定。 ");
+  return { phaseStartPreparation, preparationTime: simulator.receiveOutcome.preparationTime,
+    preparationBonus: simulator.receiveOutcome.preparationBonus,
+    result: simulator.receiveOutcome.result, quality: simulator.receiveOutcome.quality };
+}
+
+const preparationRuns = [30, 60, 144].map(firstReceiveOutcome);
+assert.deepEqual(preparationRuns, [preparationRuns[0], preparationRuns[0], preparationRuns[0]],
+  "接球準備時間必須依固定步進累積，不受畫面 FPS 影響。 ");
+assert.equal(preparationRuns[0].phaseStartPreparation, 0,
+  "新接球階段不得沿用前一階段準備時間。 ");
+assert.ok(preparationRuns[0].preparationTime > 0,
+  "接球員提前到位後必須累積正式準備時間。 ");
+
 const deterministicA = complete({ team: "HOME", seed: 1 });
 const deterministicB = complete({ team: "HOME", seed: 1 });
 assert.deepEqual(deterministicA.rallyResult, deterministicB.rallyResult);
 assert.deepEqual(deterministicA.serveResolution, deterministicB.serveResolution);
+const serveContact = deterministicA.events.find((event) => event.type === "SERVE_CONTACT");
+const receiveTouch = deterministicA.events.find((event) => event.type === "RECEIVE_TOUCH");
+assert.ok(serveContact && receiveTouch, "固定 Seed 必須包含正式發球及接球接觸。 ");
+const contactVelocityBall = createSimulatorBall(deterministicA.serveResolution.start);
+launchSimulatorBall(contactVelocityBall, deterministicA.serveResolution);
+const expectedContactVelocity = getSimulatorBallVelocity(contactVelocityBall,
+  receiveTouch.time - serveContact.time);
+const measuredContactHorizontalSpeed = Math.hypot(
+  receiveTouch.incomingVelocity.x, receiveTouch.incomingVelocity.y);
+const expectedContactHorizontalSpeed = Math.hypot(
+  expectedContactVelocity.x, expectedContactVelocity.y);
+assert.ok(Math.abs(measuredContactHorizontalSpeed - expectedContactHorizontalSpeed)
+  / expectedContactHorizontalSpeed < 0.02,
+"接球接觸速度必須與減速後當下球體運動一致。 ");
+assert.ok(measuredContactHorizontalSpeed
+  < Math.hypot(deterministicA.serveResolution.target.x - deterministicA.serveResolution.start.x,
+    deterministicA.serveResolution.target.y - deterministicA.serveResolution.start.y)
+    / deterministicA.serveResolution.originalDuration,
+"接球不得沿用發球初始水平速度。 ");
 assert.ok(deterministicA.events.filter((event) => event.type === "ATTACK_STARTED").length >= 2,
   "正式發球成功後必須能銜接既有多拍攻防。");
 assert.equal(complete({ team: "HOME", seed: 9 }).rallyResult.reason, "SERVE_NET");
@@ -125,6 +233,12 @@ const fpsRuns = [30, 60, 144].map((fps) => complete({ team: "HOME", seed: 1, fps
 assert.deepEqual(fpsRuns.map((run) => run.rallyResult), [fpsRuns[0].rallyResult, fpsRuns[0].rallyResult, fpsRuns[0].rallyResult]);
 assert.deepEqual(fpsRuns.map((run) => run.events.map((event) => event.type)),
   [fpsRuns[0].events.map((event) => event.type), fpsRuns[0].events.map((event) => event.type), fpsRuns[0].events.map((event) => event.type)]);
+const timingEventTypes = new Set(["SERVE_CONTACT", "RECEIVE_TOUCH", "RALLY_RESULT_LOCKED"]);
+assert.deepEqual(fpsRuns.map((run) => run.events
+  .filter((event) => timingEventTypes.has(event.type)).map((event) => [event.type, event.time])),
+[fpsRuns[0].events.filter((event) => timingEventTypes.has(event.type)).map((event) => [event.type, event.time]),
+  fpsRuns[0].events.filter((event) => timingEventTypes.has(event.type)).map((event) => [event.type, event.time]),
+  fpsRuns[0].events.filter((event) => timingEventTypes.has(event.type)).map((event) => [event.type, event.time])]);
 assert.ok(getServePosition("HOME").x < SPIKE_COURT_V1.bounds.minX);
 assert.ok(getServePosition("AWAY").x > SPIKE_COURT_V1.bounds.maxX);
 

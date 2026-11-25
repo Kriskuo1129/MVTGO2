@@ -1,4 +1,5 @@
-import { createSimulatorBall, launchSimulatorBall, sampleSimulatorBall, stepSimulatorBall } from "./ball.js";
+import { createSimulatorBall, getElapsedForBallProgress, getSimulatorBallVelocity,
+  launchSimulatorBall, sampleSimulatorBall, stepSimulatorBall } from "./ball.js";
 import { createAttackContactGeometry, detectAttackContact } from "./attack-contact.js";
 import { ATTACK_MOTION_V1, createAttackMotion, getAttackStrikeWindow, updateAttackMotion } from "./attack-motion.js";
 import { createSeededRandom } from "./attack-quality.js";
@@ -249,6 +250,7 @@ export class ContinuousRallySimulator {
       duration: launch.duration,
       elapsed: 0,
       progress: 0,
+      pathDeceleration: 0,
       inFlight: true,
       landed: false,
     });
@@ -315,6 +317,14 @@ export class ContinuousRallySimulator {
     }
   }
 
+  updateServeMotion() {
+    const server = this.player(this.serveMotion?.playerId);
+    if (server && this.serveMotion.startedAt !== null
+      && this.serveMotion.jumpPhase !== "LANDED") {
+      updateAttackMotion(this.serveMotion, server, this.simulationTime);
+    }
+  }
+
   prepareReceive(team, incomingKind = this.currentFlightKind === "ATTACK" ? "ATTACK" : "SERVE") {
     this.activeTeam = team; this.teamTouches[team] = 0; this.receiveOutcome = null; this.receiveQualityResult = null;
     this.receiveIncomingKind = incomingKind;
@@ -330,11 +340,19 @@ export class ContinuousRallySimulator {
     this.primaryReceiverId = assignment?.playerId ?? null;
     this.secondTouchResult = null; this.thirdTouchResult = null;
     for (const player of this.teamPlayers(team)) {
+      player.receivePreparationTime = 0;
+      player.idealReceiveX = null;
+      player.idealReceiveY = null;
       player.touchEligible = player.id === this.primaryReceiverId;
       player.responsibility = player.touchEligible ? "PRIMARY" : "HOLD";
       player.action = player.touchEligible ? "CHASE" : "IDLE";
     }
-    if (assignment) decideChaseTarget(this.player(assignment.playerId), assignment.prediction);
+    if (assignment) {
+      const receiver = this.player(assignment.playerId);
+      receiver.idealReceiveX = assignment.prediction.x;
+      receiver.idealReceiveY = assignment.prediction.y;
+      decideChaseTarget(receiver, assignment.prediction);
+    }
     const primary = this.player(this.primaryReceiverId);
     const setterJob = primary?.job === "S" ? "OP" : "S";
     const setter = this.teamPlayers(team).find((player) => player.job === setterJob);
@@ -395,7 +413,8 @@ export class ContinuousRallySimulator {
       }
       server.actionUntil = this.simulationTime + SERVE_PHASE_TIMING.contact;
       this.launchBallFlight({ start: this.serveResolution.contact, target: this.serveResolution.target,
-        duration: this.serveResolution.duration, arcHeight: this.serveResolution.arcHeight });
+        duration: this.serveResolution.duration, arcHeight: this.serveResolution.arcHeight,
+        pathDeceleration: this.serveResolution.pathDeceleration });
       this.ball.speedLevel = this.serveResolution.speedLevel;
       this.currentFlightKind = "SERVE"; this.rallyPhase = RALLY_PHASES.SERVE_FLIGHT;
       this.applyR1FormationStandby(server.team, "DEFENSE", "SERVE_CONTACT");
@@ -417,7 +436,7 @@ export class ContinuousRallySimulator {
       TEAM_SIMULATOR_BALL_DISPLAY_SIZE / 2);
     if (net) {
       Object.assign(this.ball, net, { progress: net.progress,
-        elapsed: this.ball.duration * net.progress, inFlight: true, landed: false });
+        elapsed: getElapsedForBallProgress(this.ball, net.progress), inFlight: true, landed: false });
       const incoming = this.getCurrentBallVelocity();
       return this.endRally("SERVE_NET", opposite(this.lastTouchTeam), {
         finishingVelocity: {
@@ -456,11 +475,22 @@ export class ContinuousRallySimulator {
         maximumContactHeight: SIMULATOR_MAXIMUM_CONTACT_HEIGHT,
         sampleStep: PLAYER_CONTACT_CONFIG.predictionSampleStep,
         contactGeometry: this.receiveGeometry });
+      player.idealReceiveX = prediction.x;
+      player.idealReceiveY = prediction.y;
       decideChaseTarget(player, prediction);
     }
     const previousBall = { ...this.ball }, previousPlayer = player ? { ...player } : null;
     this.simulationTime += this.fixedStep; stepSimulatorBall(this.ball, this.fixedStep);
-    if (player) stepSimulatorPlayer(player, this.fixedStep);
+    if (player) {
+      stepSimulatorPlayer(player, this.fixedStep);
+      const idealDistance = Math.hypot(
+        player.x - player.idealReceiveX,
+        player.y - player.idealReceiveY,
+      );
+      player.receivePreparationTime = idealDistance <= this.parameters.contactRange
+        ? player.receivePreparationTime + this.fixedStep
+        : 0;
+    }
     if (setter && setter.id !== player?.id) stepSimulatorPlayer(setter, this.fixedStep);
     const contact = player ? detectSimulatorContact({ previousBall, currentBall: this.ball,
       previousPlayer, currentPlayer: player, contactRange: this.parameters.contactRange,
@@ -995,14 +1025,7 @@ export class ContinuousRallySimulator {
   }
 
   getCurrentBallVelocity() {
-    if (!(this.ball.duration > 0)) return { x: 0, y: 0, height: 0 };
-    const progress = Math.max(0, Math.min(1, this.ball.progress));
-    return {
-      x: (this.ball.target.x - this.ball.start.x) / this.ball.duration,
-      y: (this.ball.target.y - this.ball.start.y) / this.ball.duration,
-      height: (this.ball.target.height - this.ball.start.height) / this.ball.duration
-        + 4 * this.ball.arcHeight * (1 - 2 * progress) / this.ball.duration,
-    };
+    return getSimulatorBallVelocity(this.ball);
   }
 
   endRally(reason, scoringTeam, { groundContact = false, impactVelocity = null,
@@ -1064,6 +1087,7 @@ export class ContinuousRallySimulator {
   stepFinishing() {
     const state = this.finishing;
     this.simulationTime += this.fixedStep; state.elapsed += this.fixedStep;
+    this.updateServeMotion();
     const motionPlayer = this.player(this.motion?.playerId);
     if (motionPlayer && this.motion.startedAt !== null && this.motion.jumpPhase !== "LANDED") {
       updateAttackMotion(this.motion, motionPlayer, this.simulationTime);
@@ -1128,6 +1152,7 @@ export class ContinuousRallySimulator {
         }
       }
     }
+    this.updateServeMotion();
     this.stepR1WorkMovement();
     this.updateBlockReadiness();
     this.updateBlockTakeoffs();

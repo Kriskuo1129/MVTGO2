@@ -30,13 +30,13 @@ const AWAY_ATTACK_CONFIG_BY_TYPE = Object.freeze({
     setDuration: 1.25, setArcHeight: 210, source: "R1_B_TEMPORARY" }),
   [ATTACK_TYPES.BACK_CENTER_LONG]: Object.freeze({ attackType: ATTACK_TYPES.BACK_CENTER_LONG,
     attackRole: "BACK_CENTER_LONG", workType: "PREPARE_BACK_CENTER_ATTACK",
-    readyPosition: Object.freeze({ x: 1810, y: 455 }),
-    attackPosition: Object.freeze({ x: 1540, y: 455 }),
+    readyPosition: Object.freeze({ x: 1660, y: 455 }),
+    attackPosition: Object.freeze({ x: 1410, y: 455 }),
     setDuration: 1.35, setArcHeight: 300, source: "R1_B_TEMPORARY" }),
   [ATTACK_TYPES.BACK_RIGHT_LONG]: Object.freeze({ attackType: ATTACK_TYPES.BACK_RIGHT_LONG,
     attackRole: "BACK_RIGHT_LONG", workType: "PREPARE_BACK_RIGHT_ATTACK",
-    readyPosition: Object.freeze({ x: 1810, y: 240 }),
-    attackPosition: Object.freeze({ x: 1540, y: 240 }),
+    readyPosition: Object.freeze({ x: 1680, y: 240 }),
+    attackPosition: Object.freeze({ x: 1410, y: 240 }),
     setDuration: 1.35, setArcHeight: 300, source: "ROTATION_V1_TEMPORARY" }),
 });
 

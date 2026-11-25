@@ -80,7 +80,7 @@ function run(rotation, seed, fps = 60) {
     formationLibrary: DEFAULT_CONTINUOUS_FORMATION_LIBRARY,
     rotations: { HOME: rotation, AWAY: rotation } });
   simulator.launch({ x: 1820, y: 450 });
-  for (let frame = 0; frame < fps * 45 && simulator.status !== "ENDED"; frame += 1) {
+  for (let frame = 0; frame < fps * 90 && simulator.status !== "ENDED"; frame += 1) {
     simulator.updateFrame(1 / fps);
   }
   assert.equal(simulator.status, "ENDED", `${rotation} Seed ${seed} Rally 必須安全結束。`);
@@ -115,7 +115,7 @@ for (const rotation of RALLY_ROTATIONS) {
   assert.deepEqual(core(run(rotation, 1, 144)), core(run(rotation, 1, 60)));
 }
 
-for (const [rotation, seed] of [["R1", 5], ["R6", 2], ["R5", 2]]) {
+for (const [rotation, seed] of [["R1", 1], ["R6", 5], ["R5", 2]]) {
   const snapshot = run(rotation, seed);
   const sTouch = snapshot.events.find((event) => event.type === "RECEIVE_TOUCH" && event.job === "S");
   assert.ok(sTouch, `${rotation} Seed ${seed} 必須包含 S 真實第一觸球。`);

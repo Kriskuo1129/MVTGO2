@@ -79,8 +79,11 @@ for (const player of lineupTeams.HOME.players) {
 }
 const configuredRoster = new FormalMatchRoster(configuredTeams);
 assert.deepEqual(configuredRoster.getSnapshot().active.HOME, selectedLineup.assignments);
+assert.ok(configuredRoster.getSnapshot().eligibleSubstitutes.OH1.includes("HOME-OH1-1"));
 configuredRoster.substitute({ team: "HOME", job: "OH1", playerInId: "HOME-OH1-1" });
 assert.equal(configuredRoster.getSnapshot().active.HOME.OH1, "HOME-OH1-1");
+assert.deepEqual(configuredRoster.getSnapshot().eligibleSubstitutes.OH1, ["HOME-OH-3"],
+  "替補上場後只應顯示原配對先發球員為合法回場候選。 ");
 assert.deepEqual(configuredRoster.getSnapshot().homePlayers.find((player) =>
   player.playerId === "HOME-OH1-1").abilities,
 configuredTeams.HOME.players.find((player) => player.playerId === "HOME-OH1-1").abilities,
@@ -272,8 +275,46 @@ assert.equal(new Set(ids).size, ids.length, "index.html 不得產生重複 DOM i
 for (const id of ["match-test-button", "formal-match-view", "formal-match-viewport",
   "formal-match-score-home", "formal-match-team-home", "formal-match-sets-score",
   "formal-match-team-away", "formal-match-score-away",
-  "formal-match-start", "formal-match-next", "formal-match-auto", "formal-match-pause",
-  "formal-match-substitute", "formal-match-tactics"]) assert.ok(ids.includes(id), `缺少 ${id}。`);
+  "formal-match-pause", "formal-match-pause-overlay", "formal-match-resume",
+  "formal-match-open-substitution", "formal-match-substitute", "formal-match-sub-back",
+  "formal-match-commentary-title", "formal-match-exit", "formal-match-exit-confirm",
+  "formal-match-exit-confirm-button", "formal-match-exit-cancel", "formal-match-sub-jobs",
+  "formal-match-current-player", "formal-match-sub-list"]) assert.ok(ids.includes(id), `缺少 ${id}。`);
+for (const removedId of ["formal-match-start", "formal-match-next", "formal-match-auto",
+  "formal-match-restart", "formal-match-tactics", "formal-match-diagnostics"]) {
+  assert.ok(!ids.includes(removedId), `正式玩家畫面不應保留 ${removedId}。`);
+}
+assert.match(html, /即時文字轉播/);
+assert.match(html, /完整紀錄[^<]*<\/button>|完整紀錄/);
+assert.match(html, /模擬剩餘比賽（尚未開放）/);
+assert.doesNotMatch(html, /FORMAL MATCH|id="formal-match-title"|id="formal-match-back"/,
+  "正式比賽頂部不得保留開發標題或返回首頁按鈕。 ");
+assert.match(html, /確定離開目前比賽並返回首頁？/);
+const pauseActions = html.match(/<div class="formal-match-pause-actions">([\s\S]*?)<\/div>/)?.[1] ?? "";
+assert.ok(pauseActions.indexOf("繼續比賽") < pauseActions.indexOf("球員換人"));
+assert.ok(pauseActions.indexOf("球員換人") < pauseActions.indexOf("模擬剩餘比賽"));
+assert.ok(pauseActions.indexOf("模擬剩餘比賽") < pauseActions.indexOf("返回首頁"));
+const substitutionMarkup = html.match(/<div id="formal-match-substitution-menu"[\s\S]*?<div id="formal-match-exit-confirm"/)?.[0] ?? "";
+assert.doesNotMatch(substitutionMarkup, /<select/,
+  "新版換人介面不得使用 Job 或替補球員下拉選單。 ");
+assert.match(formalMainSource, /const JOBS = Object\.freeze\(\["S", "OH1", "OH2", "OP", "MB1", "MB2"\]\)/,
+  "Job 按鈕必須使用指定 UI 順序。 ");
+assert.match(formalMainSource, /createPlayerAbilitiesElement/,
+  "換人介面必須共用先發名單能力值呈現 helper。 ");
+assert.match(formalMainSource, /eligibleSubstitutes\[selectedSubstitutionJob\]/,
+  "替補列表必須使用 Roster 提供的合法候選人。 ");
+assert.match(formalMainSource, /controls\.exitConfirm\.addEventListener[\s\S]*?hide\(\); onExit\(\)/,
+  "確認返回首頁必須沿用 hide 清理 RAF 與計時器。 ");
+assert.ok(html.indexOf("formal-match-viewport") < html.indexOf("formal-match-commentary"));
+assert.ok(html.indexOf("formal-match-commentary") < html.indexOf("formal-match-pause\""));
+assert.match(formalMainSource, /pauseRequested/,
+  "正式控制器必須記錄 Rally 結束後生效的暫停請求。 ");
+assert.match(formalMainSource, /FORMAL_MATCH_STATES\.RALLY_RUNNING[\s\S]*?pauseRequested\s*=\s*true/,
+  "Rally 進行中不得直接中止，而應先記錄等待暫停。 ");
+assert.match(formalMainSource, /match\.pause\("HOME"\)/,
+  "真正暫停仍須使用 FormalMatchSession API。 ");
+assert.doesNotMatch(formalMainSource, /activateTactic|resolveTacticCard/,
+  "正式 UI 不得再提供戰術啟用流程。 ");
 const scoreboardMarkup = html.match(/<section class="formal-match-scoreboard"[\s\S]*?<\/section>/)?.[0];
 assert.ok(scoreboardMarkup);
 const scoreboardIds = [...scoreboardMarkup.matchAll(/id="([^"]+)"/g)].map((match) => match[1]);
@@ -300,7 +341,17 @@ assert.match(css, /\.formal-match-player__shadow\s*\{[\s\S]*?pointer-events:\s*n
   "球員陰影必須是獨立且不攔截操作的地面層。 ");
 assert.match(css, /\.formal-match-ball-trail\s*\{[\s\S]*?pointer-events:\s*none;/,
   "球路軌跡不得參與操作或碰撞。 ");
-assert.match(css, /\.formal-match-landing-marker\s*\{[\s\S]*?border-radius:\s*50%;/,
-  "實際落點必須使用圓環標記。 ");
+assert.deepEqual(FORMAL_MATCH_VISUALS.landingMarker, {
+  ballSizeScale: 0.35, color: "#666666", opacity: 0.75, fadeDurationMs: 160,
+});
+const landingMarkerCss = css.match(/\.formal-match-landing-marker\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+assert.match(landingMarkerCss, /border-radius:\s*50%/,
+  "實際落點必須維持正圓形。 ");
+assert.match(landingMarkerCss, /border:\s*0/,
+  "灰色球印不得顯示外框。 ");
+assert.match(landingMarkerCss, /box-shadow:\s*none/,
+  "灰色球印不得顯示發光效果。 ");
+assert.doesNotMatch(css, /formal-landing-marker-pop/,
+  "灰色球印不得保留醒目的放大動畫。 ");
 
 console.log("Formal Match UI data/visual contract tests passed.");

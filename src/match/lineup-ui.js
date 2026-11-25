@@ -12,7 +12,7 @@ import {
   validateDefaultStartingLineup,
 } from "../lineup/starting-lineup.js";
 
-function createAbilityItem(label, value) {
+export function createAbilityItem(label, value) {
   const item = document.createElement("span");
   item.className = "player-option__ability";
   const labelElement = document.createElement("small");
@@ -22,6 +22,19 @@ function createAbilityItem(label, value) {
   valueElement.textContent = String(value);
   item.append(labelElement, valueElement);
   return item;
+}
+
+export function createPlayerAbilitiesElement(player, className = "player-option__abilities") {
+  const abilities = document.createElement("span");
+  abilities.className = className;
+  abilities.append(
+    createAbilityItem("攻擊", player.abilities.attack),
+    createAbilityItem("攔網", player.abilities.block),
+    createAbilityItem("舉球", player.abilities.set),
+    createAbilityItem("接球", player.abilities.receive),
+    createAbilityItem("發球", player.abilities.serve),
+  );
+  return abilities;
 }
 
 export function createLineupUi({ matchInput, testMode = false, onConfirm }) {
@@ -115,15 +128,7 @@ export function createLineupUi({ matchInput, testMode = false, onConfirm }) {
       identityText.append(name, meta);
       identity.append(identityText);
 
-      const abilities = document.createElement("span");
-      abilities.className = "player-option__abilities";
-      abilities.append(
-        createAbilityItem("攻擊", player.abilities.attack),
-        createAbilityItem("攔網", player.abilities.block),
-        createAbilityItem("舉球", player.abilities.set),
-        createAbilityItem("接球", player.abilities.receive),
-        createAbilityItem("發球", player.abilities.serve),
-      );
+      const abilities = createPlayerAbilitiesElement(player);
       button.append(identity, abilities);
 
       if (usedElsewhere) {

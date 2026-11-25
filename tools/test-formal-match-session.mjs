@@ -151,6 +151,17 @@ assert.deepEqual(aborted.setScores, { HOME: 0, AWAY: 0 }, "安全中止不得偽
 assert.throws(() => new FormalMatchSession({ teams: null }));
 assert.throws(() => new FormalMatchSession({ teams: makeTeams(), seed: -1 }));
 
+const tacticsDisabled = new FormalMatchSession({ teams: makeTeams(), seed: 88,
+  rallyAdapterFactory: createControlledFactory(Array(60).fill("HOME")) });
+tacticsDisabled.start();
+tacticsDisabled.advance(1 / 60);
+assert.equal(tacticsDisabled.getSnapshot().tactics.enabled, false);
+assert.deepEqual(tacticsDisabled.getSnapshot().tactics.hands, { HOME: [], AWAY: [] },
+  "正式比賽不得再抽取戰術卡。 ");
+assert.equal(tacticsDisabled.getOperationAvailability().canActivateTactic, false);
+assert.throws(() => tacticsDisabled.activateTactic({ team: "HOME", cardId: "POWER_ATTACK" }),
+  /停用戰術卡/);
+
 console.log(JSON.stringify({ controlled2to0: twoZero.snapshot.matchResult,
   controlled2to1: twoOne.snapshot.matchResult,
   realMatch: realMatch.getMatchResult(), realRallies: realMatch.rallyResults.length }, null, 2));
