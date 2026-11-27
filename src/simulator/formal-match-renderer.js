@@ -1,6 +1,6 @@
-import { FORMAL_MATCH_VISUALS, resolveImpactLevel } from "./config/formal-match-renderer-config.js";
-import { getReceiveAnimationProfile, getReceivePushDirection,
-  RECEIVE_ANIMATION_CLASS_NAMES } from "./receive-animation.js";
+import { FORMAL_MATCH_VISUALS } from "./config/formal-match-renderer-config.js";
+import { createReceiveVisualRandom, getReceiveAnimationProfile,
+  resolveReceiveAnimation } from "./receive-animation.js";
 import { updatePlayerAvatarElement } from "../display/player-avatar.js";
 
 export function resolveDisplayedSpeed(snapshot) {
@@ -217,6 +217,7 @@ export class FormalMatchRenderer {
     this.landingMarkerKey = null;
     this.landingMarker.hidden = true;
     this.ballElement.classList.remove("is-net-finished");
+    for (const elements of this.playerElements.values()) this.clearReceiveAnimation(elements);
   }
 
   ensurePlayer(player) {
@@ -249,26 +250,58 @@ export class FormalMatchRenderer {
     wrapper.append(shadow, impact);
     this.worldElement.append(wrapper);
     elements = { wrapper, shadow, impact, motion, avatar, fallback, image };
+    impact.addEventListener("animationend", () => this.clearReceiveAnimation(elements));
     this.playerElements.set(player.id, elements);
     updatePlayerAvatarElement(elements, player);
     return elements;
   }
 
-  playImpact(playerId, impactSpeed) {
-    const elements = this.playerElements.get(playerId);
+  clearReceiveAnimation(elements) {
     if (!elements) return;
-    const level = resolveImpactLevel(impactSpeed);
-    if (level === "NONE") return;
-    elements.impact.classList.remove("is-impact-mild", "is-impact-noticeable", "is-impact-strong");
+    elements.impact.classList.remove("is-receive-roll", "is-receive-scale",
+      "is-impact-mild", "is-impact-noticeable", "is-impact-strong");
+    elements.impact.style.removeProperty("--receive-roll-distance");
+    elements.impact.style.removeProperty("--receive-roll-rotation");
+    elements.impact.style.removeProperty("--receive-animation-duration");
+    elements.impact.style.removeProperty("--receive-minimum-scale");
+  }
+
+  playReceiveAnimation(event, snapshot, eventIndex) {
+    const elements = this.playerElements.get(event.playerId);
+    if (!elements) return;
+    const randomValue = createReceiveVisualRandom({ seed: snapshot.seed,
+      playerId: event.playerId, eventTime: event.time, eventIndex });
+    const animation = resolveReceiveAnimation({ result: event.result, quality: event.quality,
+      speedLevel: event.speedLevel, effectiveReceiveAbility: event.effectiveReceive, randomValue });
+    this.clearReceiveAnimation(elements);
+    if (animation.type === "NONE") return;
+    const direction = Math.abs(event.incomingVelocity?.x ?? 0) > 1e-9
+      ? Math.sign(event.incomingVelocity.x)
+      : event.receiveDirection === "FROM_RIGHT" ? -1 : 1;
+    const world = snapshot.world;
+    const playerX = event.contactPosition?.x
+      ?? snapshot.players.find((player) => player.id === event.playerId)?.x ?? 0;
+    const availableWorldDistance = direction > 0 ? world.width - playerX : playerX;
+    const requestedWorldDistance = snapshot.parameters.avatarSize
+      * (animation.distanceInAvatarDiameters ?? 0);
+    const distance = direction * Math.min(requestedWorldDistance, availableWorldDistance)
+      * (this.viewport.getBoundingClientRect().height / world.height);
+    elements.impact.style.setProperty("--receive-animation-duration", `${animation.durationMs}ms`);
+    elements.impact.style.setProperty("--receive-minimum-scale",
+      String(animation.minimumScale ?? 1));
+    elements.impact.style.setProperty("--receive-roll-distance", `${distance}px`);
+    elements.impact.style.setProperty("--receive-roll-rotation",
+      `${direction * (animation.rotationDegrees ?? 0)}deg`);
     void elements.impact.offsetWidth;
-    elements.impact.classList.add(`is-impact-${level.toLowerCase()}`);
+    elements.impact.classList.add(animation.type === "ROLL" ? "is-receive-roll" : "is-receive-scale");
   }
 
   processEvents(snapshot) {
     const events = snapshot.events ?? [];
     if (events.length < this.processedEvents) this.processedEvents = 0;
-    for (const event of events.slice(this.processedEvents)) {
-      if (event.type === "RECEIVE_RESULT") this.playImpact(event.playerId, event.impactSpeed);
+    for (let index = this.processedEvents; index < events.length; index += 1) {
+      const event = events[index];
+      if (event.type === "RECEIVE_RESULT") this.playReceiveAnimation(event, snapshot, index);
     }
     this.processedEvents = events.length;
   }
@@ -312,7 +345,6 @@ export class FormalMatchRenderer {
       elements.shadow.style.opacity = String(shadowVisual.opacity);
       updatePlayerAvatarElement(elements, player);
       elements.impact.style.setProperty("--impact-direction", player.team === "HOME" ? "-12px" : "12px");
-      const isReceiving = player.action === "RECEIVE";
       const isSuccessfulSet = player.action === "SET"
         && snapshot.secondTouchResult?.success === true
         && snapshot.secondTouchResult.playerId === player.id;
@@ -321,30 +353,22 @@ export class FormalMatchRenderer {
         : Math.max(0.01, snapshot.parameters.flightDuration));
       elements.wrapper.style.setProperty("--receive-minimum-scale", String(profile.minimumScale));
       elements.wrapper.style.setProperty("--receive-animation-duration", `${profile.animationDurationMs}ms`);
-      elements.avatar.classList.toggle("is-receiving", isReceiving);
+      elements.avatar.classList.remove("is-receiving", "receive-from-left", "receive-from-right");
       elements.avatar.classList.toggle("is-setting", isSuccessfulSet);
-      RECEIVE_ANIMATION_CLASS_NAMES.forEach((className) => {
-        elements.avatar.classList.toggle(className,
-          (isReceiving || isSuccessfulSet) && className === profile.className);
-      });
-      elements.avatar.classList.toggle("receive-from-left",
-        isReceiving && player.receiveDirection === "FROM_LEFT");
-      elements.avatar.classList.toggle("receive-from-right",
-        isReceiving && player.receiveDirection === "FROM_RIGHT");
-      const pushDirection = isReceiving && player.receiveDirection
-        ? getReceivePushDirection(player.receiveDirection) : 1;
-      const availableWorldDistance = pushDirection > 0 ? world.width - player.x : player.x;
-      elements.motion.style.setProperty("--receive-roll-distance",
-        `${pushDirection * Math.min(snapshot.parameters.avatarSize, availableWorldDistance) * scale}px`);
-      elements.motion.style.setProperty("--receive-roll-rotation", `${pushDirection * 360}deg`);
-      elements.motion.classList.toggle("is-ultra-fast-receiving",
-        isReceiving && profile.level === "ULTRA_FAST");
+      elements.avatar.classList.remove("receive-speed-ultra-fast", "receive-speed-fast",
+        "receive-speed-medium", "receive-speed-slow");
+      elements.avatar.classList.toggle(profile.className, isSuccessfulSet);
+      elements.motion.classList.remove("is-ultra-fast-receiving");
       elements.motion.classList.toggle("is-serve-away", player.team === "AWAY");
       elements.motion.classList.toggle("is-serve-preparing", player.action === "SERVE_PREPARE");
       elements.motion.classList.toggle("is-serve-contacting", player.action === "SERVE_CONTACT");
       elements.motion.classList.toggle("is-serve-following", player.action === "SERVE_FOLLOW_THROUGH");
       const hasAttackPose = ["TAKEOFF", "DRAW", "SWING", "FOLLOW_THROUGH", "LANDED"]
         .includes(player.jumpPhase);
+      if (hasAttackPose && (elements.impact.classList.contains("is-receive-roll")
+        || elements.impact.classList.contains("is-receive-scale"))) {
+        this.clearReceiveAnimation(elements);
+      }
       elements.motion.style.transform = hasAttackPose
         ? `translateY(${-((player.jumpHeight ?? 0) * scale)}px) rotate(${player.rotationAngle ?? 0}deg)` : "";
       elements.wrapper.setAttribute("aria-label", `${player.team} ${player.job ?? ""} ${player.name ?? ""}`.trim());

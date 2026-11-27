@@ -5,6 +5,8 @@ import { createMatchSeedSource } from "./match-seed.js";
 import { FORMAL_MATCH_VISUALS } from "./config/formal-match-renderer-config.js";
 import { createPlayerAvatarElement } from "../display/player-avatar.js";
 import { createPlayerAbilitiesElement } from "../match/lineup-ui.js";
+import { CommentaryAdapter, COMMENTARY_MODES } from "./commentary-adapter.js";
+import { CommentaryStore } from "./commentary-store.js";
 
 const JOBS = Object.freeze(["S", "OH1", "OH2", "OP", "MB1", "MB2"]);
 const BOUNDARY_STATES = Object.freeze([FORMAL_MATCH_STATES.RALLY_ENDED,
@@ -24,14 +26,6 @@ function cloneTeams(teams) {
   }]));
 }
 
-function rallyMessage(snapshot) {
-  const result = snapshot.rallyResult;
-  if (result) return `${result.scoringTeam} 得分｜${result.reason}`;
-  if (snapshot.status === FORMAL_MATCH_STATES.MATCH_ENDED) return "比賽已結束。";
-  if (snapshot.status === FORMAL_MATCH_STATES.PAUSED) return "比賽暫停中。";
-  return "即時播報功能準備中。";
-}
-
 export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTestTeams(),
   seed = null, seedFactory } = {}) {
   if (!root || typeof onExit !== "function") throw new TypeError("正式比賽頁需要 root 與 onExit。 ");
@@ -46,10 +40,11 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     exit: root.querySelector("#formal-match-exit"),
     exitConfirm: root.querySelector("#formal-match-exit-confirm-button"),
     exitCancel: root.querySelector("#formal-match-exit-cancel"),
+    commentaryModes: root.querySelector("#formal-match-commentary-modes"),
   };
   const fields = Object.fromEntries(["team-home", "team-away", "sets-score", "score-home", "score-away",
     "message", "sub-remaining", "result", "sub-jobs", "current-player", "sub-list",
-    "substitution-notice"]
+    "substitution-notice", "commentary-list"]
     .map((name) => [name, root.querySelector(`#formal-match-${name}`)]));
   const pauseOverlay = root.querySelector("#formal-match-pause-overlay");
   const pauseMenu = root.querySelector("#formal-match-pause-menu");
@@ -65,6 +60,9 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   let selectedSubstitutionJob = "S";
   let selectedSubstituteId = null;
   let configuredTeams = cloneTeams(teams);
+  let commentaryMode = COMMENTARY_MODES.SUMMARY;
+  let commentaryStore = null;
+  let commentaryAdapter = null;
   const seedSource = createMatchSeedSource({ fixedSeed: seed,
     ...(seedFactory ? { randomSeed: seedFactory } : {}) });
   const listeners = new AbortController();
@@ -145,6 +143,28 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     fields["sub-remaining"].textContent = String(Math.max(0, 6 - used));
   }
 
+  function renderCommentary() {
+    if (!commentaryStore) return;
+    const records = commentaryStore.getLatest(commentaryMode, 3);
+    const visibleRecords = records.length ? records : [{ text: commentaryMode === COMMENTARY_MODES.SUMMARY
+      ? "等待本球結束後更新得分摘要。" : "等待比賽事件。", score: null }];
+    fields["commentary-list"].replaceChildren(...visibleRecords.map((record, index) => {
+      const item = document.createElement("li");
+      if (index === visibleRecords.length - 1) item.classList.add("is-latest");
+      const score = document.createElement("span");
+      score.className = "formal-match-commentary__score";
+      score.textContent = record.score ? `${record.score.HOME}:${record.score.AWAY}` : "—";
+      const text = document.createElement("span");
+      text.textContent = record.text;
+      item.append(score, text);
+      return item;
+    }));
+    for (const button of controls.commentaryModes.querySelectorAll("button[data-commentary-mode]")) {
+      button.classList.toggle("is-selected", button.dataset.commentaryMode === commentaryMode);
+      button.setAttribute("aria-pressed", String(button.dataset.commentaryMode === commentaryMode));
+    }
+  }
+
   function renderMatch() {
     if (!match) return;
     const snapshot = match.getSnapshot();
@@ -153,7 +173,8 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     fields["sets-score"].textContent = `${snapshot.setsWon.HOME}:${snapshot.setsWon.AWAY}`;
     fields["score-home"].textContent = String(snapshot.setScores.HOME);
     fields["score-away"].textContent = String(snapshot.setScores.AWAY);
-    fields.message.textContent = rallyMessage(snapshot);
+    commentaryAdapter?.sync(snapshot);
+    renderCommentary();
     if (snapshot.rally) renderer.render(snapshot.rally, snapshot.rallyNumber);
     const ended = [FORMAL_MATCH_STATES.MATCH_ENDED, FORMAL_MATCH_STATES.ABORTED].includes(snapshot.status);
     controls.pause.disabled = ended || snapshot.status === FORMAL_MATCH_STATES.NOT_STARTED
@@ -162,7 +183,7 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     renderSubstitution(snapshot);
     if (snapshot.matchResult) {
       fields.result.hidden = false;
-      fields.result.textContent = `勝方 ${snapshot.matchResult.winner}｜局數 ${snapshot.matchResult.setsWon.HOME}：${snapshot.matchResult.setsWon.AWAY}｜${snapshot.matchResult.sets.map((set) => `${set.score.HOME}:${set.score.AWAY}`).join("、")}｜共 ${snapshot.matchResult.rallyCount} 球`;
+      fields.result.textContent = `勝方 ${teamNames[snapshot.matchResult.winner] ?? snapshot.matchResult.winner}｜局數 ${snapshot.matchResult.setsWon.HOME}：${snapshot.matchResult.setsWon.AWAY}｜${snapshot.matchResult.sets.map((set) => `${set.score.HOME}:${set.score.AWAY}`).join("、")}｜共 ${snapshot.matchResult.rallyCount} 球`;
     } else if (snapshot.fault) {
       fields.result.hidden = false;
       fields.result.textContent = `比賽中止：${snapshot.fault.code}｜${snapshot.fault.message}`;
@@ -222,6 +243,10 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     setPauseMenu(false);
     match = createSession();
     match.start();
+    commentaryMode = COMMENTARY_MODES.SUMMARY;
+    commentaryStore = new CommentaryStore();
+    commentaryAdapter = new CommentaryAdapter({ store: commentaryStore,
+      seed: match.getSnapshot().seed, teamNames });
     renderer.resetRally(match.getSnapshot().rallyNumber);
     renderMatch();
     runCurrentRally();
@@ -265,6 +290,12 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   }
 
   controls.pause.addEventListener("click", requestPause, { signal: listeners.signal });
+  controls.commentaryModes.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-commentary-mode]");
+    if (!button || !Object.hasOwn(COMMENTARY_MODES, button.dataset.commentaryMode)) return;
+    commentaryMode = button.dataset.commentaryMode;
+    renderCommentary();
+  }, { signal: listeners.signal });
   controls.resume.addEventListener("click", () => {
     if (!match || match.getSnapshot().status !== FORMAL_MATCH_STATES.PAUSED) return;
     match.resume();
@@ -335,5 +366,11 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     renderer.clear();
   }
   return Object.freeze({ show, hide, destroy, restart: startMatch, configureTeams, requestPause,
+    setCommentaryMode: (mode) => {
+      if (!Object.hasOwn(COMMENTARY_MODES, mode)) throw new RangeError(`未知轉播模式：${mode}`);
+      commentaryMode = mode; renderCommentary();
+    },
+    getCommentaryMode: () => commentaryMode,
+    getCommentaryStore: () => commentaryStore,
     getConfiguredTeams: () => cloneTeams(configuredTeams), getSession: () => match });
 }

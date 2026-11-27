@@ -49,12 +49,16 @@
         <section class="formal-match-commentary" aria-labelledby="formal-match-commentary-title">
           <header class="formal-match-commentary__header">
             <h2 id="formal-match-commentary-title">即時文字轉播</h2>
-            <button class="formal-match-commentary__record" type="button" disabled>完整紀錄</button>
+            <div class="formal-match-commentary__actions">
+              <div id="formal-match-commentary-modes" class="formal-match-commentary__modes" aria-label="轉播模式">
+                <button type="button" data-commentary-mode="FULL">完整轉播</button>
+                <button type="button" data-commentary-mode="SUMMARY" class="is-selected">精簡轉播</button>
+              </div>
+              <button class="formal-match-commentary__record" type="button" disabled>完整紀錄</button>
+            </div>
           </header>
-          <ol class="formal-match-commentary__list" aria-live="polite">
-            <li><span class="formal-match-commentary__score">—</span><span id="formal-match-message">即時播報功能準備中。</span></li>
-            <li><span class="formal-match-commentary__score">—</span><span>等待後續播報資料。</span></li>
-            <li><span class="formal-match-commentary__score">—</span><span>完整紀錄將於後續階段開放。</span></li>
+          <ol id="formal-match-commentary-list" class="formal-match-commentary__list" aria-live="polite">
+            <li class="is-latest"><span class="formal-match-commentary__score">—</span><span>等待比賽開始。</span></li>
           </ol>
         </section>
 

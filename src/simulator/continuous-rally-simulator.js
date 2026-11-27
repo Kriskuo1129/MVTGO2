@@ -520,6 +520,9 @@ export class ContinuousRallySimulator {
         team: player.team, job: player.job, playerId: player.id,
         result: this.receiveOutcome.result, quality: this.receiveOutcome.quality ?? null,
         score: this.receiveOutcome.qualityResult?.score ?? null,
+        speedLevel: this.ball.speedLevel ?? getReceiveSpeedProfile(this.parameters.flightDuration).level,
+        incomingVelocity: Object.freeze(incomingVelocity), receiveDirection: contact.direction,
+        contactPosition: Object.freeze({ x: contact.playerX, y: contact.playerY }),
         impactSpeed, rawReceive: player.rawAbilities?.receive ?? player.receiveAbility,
         effectiveReceive: player.receiveAbility, tactic: this.tactics[player.team] ?? null }));
       if (this.receiveOutcome.result === RECEIVE_RESULTS.ERROR) {
@@ -547,12 +550,26 @@ export class ContinuousRallySimulator {
         const point = { x: this.ball.x, y: this.ball.y };
         const inBounds = isOpponentGroundIn(point,
           TEAM_SIMULATOR_BALL_DISPLAY_SIZE / 2, this.lastTouchTeam);
+        if (inBounds && player) this.events.push(Object.freeze({ type: "RECEIVE_RESULT",
+          time: this.simulationTime, team: player.team, job: player.job, playerId: player.id,
+          result: RECEIVE_RESULTS.MISS, quality: null, score: null,
+          speedLevel: this.ball.speedLevel ?? null, incomingVelocity: Object.freeze(this.getCurrentBallVelocity()),
+          receiveDirection: null, contactPosition: null,
+          rawReceive: player.rawAbilities?.receive ?? player.receiveAbility,
+          effectiveReceive: player.receiveAbility, tactic: this.tactics[player.team] ?? null }));
         this.recordActualLanding(point, inBounds);
         this.endRally(inBounds ? "BALL_LANDED" : "BALL_OUT",
           inBounds ? this.lastTouchTeam : opposite(this.lastTouchTeam));
       } else {
         const serveIn = this.currentFlightKind === "SERVE" && isOpponentGroundIn(
           { x: this.ball.x, y: this.ball.y }, TEAM_SIMULATOR_BALL_DISPLAY_SIZE / 2, this.lastTouchTeam);
+        if (serveIn && player) this.events.push(Object.freeze({ type: "RECEIVE_RESULT",
+          time: this.simulationTime, team: player.team, job: player.job, playerId: player.id,
+          result: RECEIVE_RESULTS.MISS, quality: null, score: null,
+          speedLevel: this.ball.speedLevel ?? null, incomingVelocity: Object.freeze(this.getCurrentBallVelocity()),
+          receiveDirection: null, contactPosition: null,
+          rawReceive: player.rawAbilities?.receive ?? player.receiveAbility,
+          effectiveReceive: player.receiveAbility, tactic: this.tactics[player.team] ?? null }));
         this.endRally(this.currentFlightKind === "SERVE" && !serveIn ? "SERVE_OUT" : "BALL_LANDED",
           this.currentFlightKind === "SERVE" && !serveIn ? this.activeTeam : opposite(this.activeTeam));
       }

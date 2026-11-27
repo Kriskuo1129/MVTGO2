@@ -21,6 +21,9 @@ import { createFormalLineupInput, applyFormalStartingLineup } from
 import { getPlayerAvatarPresentation, PLAYER_POSITION_AVATAR_COLORS } from
   "../src/display/player-avatar.js";
 import { FormalMatchRoster } from "../src/simulator/formal-match-roster.js";
+import { calculateReceiveRollProbability, createReceiveVisualRandom,
+  getReceiveAnimationProfileBySpeedLevel, RECEIVE_ROLL_ANIMATION, resolveReceiveAnimation } from
+  "../src/simulator/receive-animation.js";
 
 const teams = createFormalMatchTestTeams();
 assert.deepEqual(resolveFormalTeamNames({ HOME: { name: "虎科資工" },
@@ -246,6 +249,44 @@ assert.equal(resolveImpactLevel(400), "MILD");
 assert.equal(resolveImpactLevel(800), "NOTICEABLE");
 assert.equal(resolveImpactLevel(1200), "STRONG");
 
+const expectedRollProbabilities = Object.freeze({
+  10: [0, 0.20, 0.70, 1],
+  25: [0, 0.05, 0.55, 0.95],
+  50: [0, 0, 0.30, 0.70],
+  75: [0, 0, 0.05, 0.45],
+  90: [0, 0, 0, 0.30],
+  99: [0, 0, 0, 0.21],
+});
+assert.deepEqual({ durationMs: RECEIVE_ROLL_ANIMATION.durationMs,
+  distanceInAvatarDiameters: RECEIVE_ROLL_ANIMATION.distanceInAvatarDiameters,
+  rotationDegrees: RECEIVE_ROLL_ANIMATION.rotationDegrees },
+{ durationMs: 900, distanceInAvatarDiameters: 1, rotationDegrees: 360 });
+const rollSpeedLevels = ["SLOW", "NORMAL", "FAST", "ULTRA_FAST"];
+for (const [ability, expected] of Object.entries(expectedRollProbabilities)) {
+  assert.deepEqual(rollSpeedLevels.map((speedLevel) => calculateReceiveRollProbability({
+    speedLevel, effectiveReceiveAbility: Number(ability),
+  })), expected);
+}
+assert.equal(calculateReceiveRollProbability({ speedLevel: "MEDIUM",
+  effectiveReceiveAbility: 10 }), 0.2, "NORMAL 與 MEDIUM 必須共用衝擊值。 ");
+for (const speedLevel of rollSpeedLevels) {
+  assert.equal(resolveReceiveAnimation({ result: "ERROR", speedLevel,
+    effectiveReceiveAbility: 99, randomValue: 0.999 }).type, "ROLL");
+  assert.equal(resolveReceiveAnimation({ result: "MISS", speedLevel,
+    effectiveReceiveAbility: 1, randomValue: 0 }).type, "NONE");
+}
+assert.equal(resolveReceiveAnimation({ result: "SUCCESS", quality: "PERFECT",
+  speedLevel: "FAST", effectiveReceiveAbility: 50, randomValue: 0.29 }).type, "ROLL");
+assert.equal(resolveReceiveAnimation({ result: "SUCCESS", quality: "BAD",
+  speedLevel: "FAST", effectiveReceiveAbility: 50, randomValue: 0.30 }).type, "SCALE");
+const ultraFallback = resolveReceiveAnimation({ result: "SUCCESS", quality: "NORMAL",
+  speedLevel: "ULTRA_FAST", effectiveReceiveAbility: 99, randomValue: 0.99 });
+assert.equal(ultraFallback.type, "SCALE");
+assert.equal(ultraFallback.speedLevel, "FAST", "ULTRA_FAST 未翻滾時必須使用 FAST 縮放。 ");
+assert.equal(getReceiveAnimationProfileBySpeedLevel("NORMAL").level, "MEDIUM");
+const visualRandomInput = { seed: 2468, playerId: "HOME-OH1", eventTime: 1.25, eventIndex: 7 };
+assert.equal(createReceiveVisualRandom(visualRandomInput), createReceiveVisualRandom(visualRandomInput));
+
 function runRally(fps) {
   const roster = createFormalMatchTestTeams();
   const activeTeams = Object.fromEntries(["HOME", "AWAY"].map((team) => [team,
@@ -260,7 +301,12 @@ function runRally(fps) {
     snapshot = adapter.advance(1 / fps);
   }
   assert.equal(snapshot.status, "ENDED", `${fps} FPS 正式測試 Rally 應正常結束。`);
-  return { result: adapter.getResult(), events: adapter.getEvents().map((event) => event.type) };
+  const events = adapter.getEvents();
+  const receiveAnimations = events.map((event, eventIndex) => event.type === "RECEIVE_RESULT"
+    ? resolveReceiveAnimation({ ...event, effectiveReceiveAbility: event.effectiveReceive,
+      randomValue: createReceiveVisualRandom({ seed: snapshot.seed, playerId: event.playerId,
+        eventTime: event.time, eventIndex }) }) : null).filter(Boolean);
+  return { result: adapter.getResult(), events: events.map((event) => event.type), receiveAnimations };
 }
 
 const fps30 = runRally(30);
@@ -279,13 +325,16 @@ for (const id of ["match-test-button", "formal-match-view", "formal-match-viewpo
   "formal-match-open-substitution", "formal-match-substitute", "formal-match-sub-back",
   "formal-match-commentary-title", "formal-match-exit", "formal-match-exit-confirm",
   "formal-match-exit-confirm-button", "formal-match-exit-cancel", "formal-match-sub-jobs",
-  "formal-match-current-player", "formal-match-sub-list"]) assert.ok(ids.includes(id), `缺少 ${id}。`);
+  "formal-match-current-player", "formal-match-sub-list", "formal-match-commentary-modes",
+  "formal-match-commentary-list"]) assert.ok(ids.includes(id), `缺少 ${id}。`);
 for (const removedId of ["formal-match-start", "formal-match-next", "formal-match-auto",
   "formal-match-restart", "formal-match-tactics", "formal-match-diagnostics"]) {
   assert.ok(!ids.includes(removedId), `正式玩家畫面不應保留 ${removedId}。`);
 }
 assert.match(html, /即時文字轉播/);
 assert.match(html, /完整紀錄[^<]*<\/button>|完整紀錄/);
+assert.match(html, /data-commentary-mode="FULL"[^>]*>完整轉播/);
+assert.match(html, /data-commentary-mode="SUMMARY"[^>]*>精簡轉播/);
 assert.match(html, /模擬剩餘比賽（尚未開放）/);
 assert.doesNotMatch(html, /FORMAL MATCH|id="formal-match-title"|id="formal-match-back"/,
   "正式比賽頂部不得保留開發標題或返回首頁按鈕。 ");
@@ -315,6 +364,13 @@ assert.match(formalMainSource, /match\.pause\("HOME"\)/,
   "真正暫停仍須使用 FormalMatchSession API。 ");
 assert.doesNotMatch(formalMainSource, /activateTactic|resolveTacticCard/,
   "正式 UI 不得再提供戰術啟用流程。 ");
+assert.match(formalMainSource, /commentaryAdapter\?\.sync\(snapshot\)/,
+  "轉播必須從正式 Match Snapshot 同步。 ");
+assert.match(formalMainSource, /getLatest\(commentaryMode, 3\)/,
+  "正式畫面只能呈現目前模式最新三則。 ");
+assert.match(formalMainSource,
+  /teamNames\[snapshot\.matchResult\.winner\]\s*\?\?\s*snapshot\.matchResult\.winner/,
+  "最終比賽結果必須優先顯示自訂隊名。 ");
 const scoreboardMarkup = html.match(/<section class="formal-match-scoreboard"[\s\S]*?<\/section>/)?.[0];
 assert.ok(scoreboardMarkup);
 const scoreboardIds = [...scoreboardMarkup.matchAll(/id="([^"]+)"/g)].map((match) => match[1]);
@@ -323,6 +379,9 @@ assert.deepEqual(scoreboardIds, ["formal-match-score-home", "formal-match-team-h
 "正式記分板必須依小分、隊名、大比分、隊名、小分排列。 ");
 assert.ok(html.indexOf("formal-match-scoreboard") < html.indexOf("id=\"formal-match-viewport\""),
   "記分板必須位於球場 Viewport 之前。 ");
+assert.match(css, /formal-match-player__impact\.is-receive-roll/);
+assert.match(css, /formal-receive-roll/);
+assert.match(css, /formal-match-player__impact\.is-receive-scale/);
 assert.match(html, /formal-match-stage[\s\S]*?formal-match-scoreboard[\s\S]*?formal-match-viewport/,
   "記分板與 Viewport 必須位於同一版面容器。 ");
 const scoreboardCss = css.match(/\.formal-match-scoreboard\s*\{([\s\S]*?)\}/)?.[1] ?? "";

@@ -2185,6 +2185,24 @@ tbody tr:hover {
 .formal-match-player__impact.is-impact-mild { animation: formal-impact-mild 260ms ease-out both; }
 .formal-match-player__impact.is-impact-noticeable { animation: formal-impact-noticeable 430ms ease-out both; }
 .formal-match-player__impact.is-impact-strong { animation: formal-impact-strong 820ms cubic-bezier(0.2, 0.7, 0.25, 1) both; }
+.formal-match-player__impact.is-receive-scale {
+  animation: formal-receive-scale var(--receive-animation-duration) ease-out both;
+}
+.formal-match-player__impact.is-receive-roll {
+  animation: formal-receive-roll var(--receive-animation-duration) cubic-bezier(0.2, 0.65, 0.3, 1) both;
+}
+
+@keyframes formal-receive-scale {
+  0%, 100% { transform: scale(1); }
+  35% { transform: scale(var(--receive-minimum-scale)); }
+  68% { transform: scale(1.04); }
+}
+@keyframes formal-receive-roll {
+  0% { transform: translateX(0) rotate(0deg); }
+  68% { transform: translateX(var(--receive-roll-distance)) rotate(var(--receive-roll-rotation)); }
+  82% { transform: translateX(0) rotate(var(--receive-roll-rotation)); }
+  100% { transform: translateX(0) rotate(0deg); }
+}
 
 @keyframes formal-impact-mild {
   0%, 100% { transform: translateX(0) rotate(0); }
@@ -2265,12 +2283,17 @@ tbody tr:hover {
   border-radius: 0.55rem;
   background: #0a0a0a;
 }
-.formal-match-commentary__header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.formal-match-commentary__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.55rem; }
 .formal-match-commentary__header h2 { margin: 0; color: #fff; font-size: 0.95rem; }
+.formal-match-commentary__actions { display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
+.formal-match-commentary__modes { display: inline-flex; overflow: hidden; border: 1px solid #6d7884; border-radius: 0.35rem; }
+.formal-match-commentary__modes button { min-height: 2rem; padding: 0.25rem 0.45rem; border: 0; border-radius: 0; background: #20252a; color: #d6dce2; font-size: 0.68rem; white-space: nowrap; }
+.formal-match-commentary__modes button.is-selected { background: var(--color-gold); color: #111; font-weight: 800; }
 .formal-match-commentary__record { min-height: 2rem; padding: 0.3rem 0.55rem; font-size: 0.72rem; }
-.formal-match-commentary__list { display: grid; gap: 0.25rem; margin: 0.45rem 0 0; padding: 0; overflow: hidden; list-style: none; }
-.formal-match-commentary__list li { display: grid; grid-template-columns: 2.3rem minmax(0, 1fr); gap: 0.45rem; min-width: 0; color: var(--color-muted); font-size: 0.76rem; line-height: 1.35; }
-.formal-match-commentary__list li span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.formal-match-commentary__list { display: grid; align-content: end; gap: 0.25rem; min-height: 0; margin: 0.45rem 0 0; padding: 0; overflow: hidden; list-style: none; }
+.formal-match-commentary__list li { display: grid; grid-template-columns: 2.3rem minmax(0, 1fr); gap: 0.45rem; min-width: 0; color: #8f989f; font-size: 0.74rem; line-height: 1.3; opacity: 0.68; }
+.formal-match-commentary__list li.is-latest { color: #f4f5f6; opacity: 1; }
+.formal-match-commentary__list li span:last-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .formal-match-commentary__score { color: var(--color-gold-bright); font-weight: 800; }
 .formal-match-controls { display: grid; gap: 0.65rem; min-width: 0; }
 .formal-match-pause-button { width: 100%; min-height: 3rem; }
@@ -2342,6 +2365,10 @@ button.formal-match-sub-player-card.is-selected { background: var(--color-surfac
   .formal-match-viewport { height: clamp(22rem, 56dvh, 31rem); min-height: 22rem; }
   .formal-match-operation-grid { grid-template-columns: 1fr; }
   .formal-match-commentary { height: 9.5rem; }
+  .formal-match-commentary__header h2 { font-size: 0.82rem; }
+  .formal-match-commentary__actions { gap: 0.2rem; }
+  .formal-match-commentary__modes button { padding-inline: 0.32rem; font-size: 0.62rem; }
+  .formal-match-commentary__record { padding-inline: 0.35rem; font-size: 0.62rem; }
   .formal-match-pause-dialog { padding: 0.75rem; }
   .formal-match-sub-player-card { grid-template-columns: 1fr; }
   .formal-match-sub-player-card .player-option__abilities { gap: 0.2rem; }
