@@ -54,7 +54,7 @@
                 <button type="button" data-commentary-mode="FULL">完整轉播</button>
                 <button type="button" data-commentary-mode="SUMMARY" class="is-selected">精簡轉播</button>
               </div>
-              <button class="formal-match-commentary__record" type="button" disabled>完整紀錄</button>
+              <button id="formal-match-open-record" class="formal-match-commentary__record" type="button">完整紀錄</button>
             </div>
           </header>
           <ol id="formal-match-commentary-list" class="formal-match-commentary__list" aria-live="polite">
@@ -65,6 +65,7 @@
         <section class="formal-match-controls" aria-label="比賽操作">
           <button id="formal-match-pause" class="primary-button formal-match-pause-button" type="button" disabled>暫停</button>
           <p id="formal-match-result" class="formal-match-result" hidden></p>
+          <button id="formal-match-result-record" class="secondary-button" type="button" hidden>完整比賽紀錄</button>
         </section>
 
         <div id="formal-match-pause-overlay" class="formal-match-pause-overlay" hidden>
@@ -74,7 +75,8 @@
               <div class="formal-match-pause-actions">
                 <button id="formal-match-resume" class="primary-button" type="button">繼續比賽</button>
                 <button id="formal-match-open-substitution" class="secondary-button" type="button">球員換人</button>
-                <button class="secondary-button" type="button" disabled>模擬剩餘比賽（尚未開放）</button>
+                <button id="formal-match-open-fast-simulation" class="secondary-button" type="button">模擬剩餘比賽</button>
+                <button id="formal-match-pause-record" class="secondary-button" type="button">完整比賽紀錄</button>
                 <button id="formal-match-exit" class="secondary-button" type="button">返回首頁</button>
               </div>
             </div>
@@ -102,8 +104,54 @@
                 <button id="formal-match-exit-cancel" class="secondary-button" type="button">取消</button>
               </div>
             </div>
+            <div id="formal-match-fast-confirm" hidden>
+              <h2>模擬剩餘比賽</h2>
+              <p>系統將自動完成剩餘比賽，期間無法進行換人或其他臨場操作。完整比賽紀錄仍會保留，確定要繼續嗎？</p>
+              <div class="formal-match-pause-actions">
+                <button id="formal-match-fast-confirm-button" class="primary-button" type="button">確認模擬</button>
+                <button id="formal-match-fast-cancel" class="secondary-button" type="button">取消</button>
+              </div>
+            </div>
           </section>
         </div>
+
+        <section id="formal-match-record-view" class="formal-match-record" aria-labelledby="formal-match-record-title" hidden>
+          <header class="formal-match-record__header">
+            <h1 id="formal-match-record-title">完整比賽紀錄</h1>
+            <strong data-record-field="teams"></strong>
+            <p data-record-field="status"></p>
+            <div data-record-field="sets" class="formal-match-record__set-scores"></div>
+          </header>
+          <nav data-record-field="set-tabs" class="formal-match-record__tabs" aria-label="選擇局數"></nav>
+          <div data-record-field="filters" class="formal-match-record__filters" aria-label="得分方篩選">
+            <button type="button" data-score-filter="ALL" class="is-selected">全部得分</button>
+            <button type="button" data-score-filter="HOME">我方得分</button>
+            <button type="button" data-score-filter="AWAY">對方得分</button>
+          </div>
+          <div data-record-field="list" class="formal-match-record__list" aria-live="polite"></div>
+          <button class="primary-button formal-match-record__back" type="button" data-record-action="back">返回</button>
+        </section>
+
+        <section id="formal-match-fast-view" class="formal-match-fast" aria-labelledby="formal-match-fast-title" hidden>
+          <header>
+            <h1 id="formal-match-fast-title">快速模擬比賽</h1>
+            <p id="formal-match-fast-status">正在模擬剩餘比賽……</p>
+          </header>
+          <p id="formal-match-fast-set" class="formal-match-fast__set">第 1 局</p>
+          <section class="formal-match-scoreboard" aria-label="快速模擬比分">
+            <strong id="formal-match-fast-score-home" class="formal-match-scoreboard__score">0</strong>
+            <span id="formal-match-fast-team-home" class="formal-match-scoreboard__team">HOME</span>
+            <strong id="formal-match-fast-sets-score" class="formal-match-scoreboard__sets">0:0</strong>
+            <span id="formal-match-fast-team-away" class="formal-match-scoreboard__team">AWAY</span>
+            <strong id="formal-match-fast-score-away" class="formal-match-scoreboard__score">0</strong>
+          </section>
+          <section class="formal-match-fast__progress" aria-label="快速模擬播放進度">
+            <progress id="formal-match-fast-progress" max="1" value="0"></progress>
+            <p><span id="formal-match-fast-percent">0%</span>・<span id="formal-match-fast-count">0／0 Rally</span></p>
+          </section>
+          <ol id="formal-match-fast-commentary" class="formal-match-commentary__list" aria-live="polite"></ol>
+          <button id="formal-match-fast-skip" class="primary-button" type="button" disabled>直接查看最終結果</button>
+        </section>
       </section>
 
       <section id="simulator-view" class="simulator-view" aria-labelledby="simulator-title" hidden>

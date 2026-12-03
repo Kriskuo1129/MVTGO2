@@ -326,7 +326,9 @@ for (const id of ["match-test-button", "formal-match-view", "formal-match-viewpo
   "formal-match-commentary-title", "formal-match-exit", "formal-match-exit-confirm",
   "formal-match-exit-confirm-button", "formal-match-exit-cancel", "formal-match-sub-jobs",
   "formal-match-current-player", "formal-match-sub-list", "formal-match-commentary-modes",
-  "formal-match-commentary-list"]) assert.ok(ids.includes(id), `缺少 ${id}。`);
+  "formal-match-commentary-list", "formal-match-open-fast-simulation",
+  "formal-match-fast-confirm", "formal-match-fast-view", "formal-match-fast-progress",
+  "formal-match-fast-skip"]) assert.ok(ids.includes(id), `缺少 ${id}。`);
 for (const removedId of ["formal-match-start", "formal-match-next", "formal-match-auto",
   "formal-match-restart", "formal-match-tactics", "formal-match-diagnostics"]) {
   assert.ok(!ids.includes(removedId), `正式玩家畫面不應保留 ${removedId}。`);
@@ -335,7 +337,7 @@ assert.match(html, /即時文字轉播/);
 assert.match(html, /完整紀錄[^<]*<\/button>|完整紀錄/);
 assert.match(html, /data-commentary-mode="FULL"[^>]*>完整轉播/);
 assert.match(html, /data-commentary-mode="SUMMARY"[^>]*>精簡轉播/);
-assert.match(html, /模擬剩餘比賽（尚未開放）/);
+assert.match(html, /id="formal-match-open-fast-simulation"[^>]*>模擬剩餘比賽/);
 assert.doesNotMatch(html, /FORMAL MATCH|id="formal-match-title"|id="formal-match-back"/,
   "正式比賽頂部不得保留開發標題或返回首頁按鈕。 ");
 assert.match(html, /確定離開目前比賽並返回首頁？/);

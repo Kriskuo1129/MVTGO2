@@ -2,7 +2,7 @@
 
 MVTGO2 是完全重新開發的排球即時系統。本 Repository 不沿用舊版 MVTGO 的程式、文件、素材、座標或規則。
 
-目前完成範圍為 **Phase 3A：即時 Match Engine 與發球 ACE／失誤**。正式遊戲首頁將已驗證資料交給比賽主程式，完成先發確認後建立 Match；單次發球事件由正式 Engine 依序執行 Resolver、Player Behavior、動畫完成等待及 Rules 得分結算。
+目前正式比賽系統已達成 **V1.0 階段性完成**：Phase D 完整比賽紀錄與 Phase E 模擬剩餘比賽均已完成。正式流程使用 `FormalMatchSession`、正式 Continuous Rally 運算、完整逐球紀錄，以及延續同一場比賽狀態與 RNG 的快速模擬；後續比賽系統開發以 Bug 修正、動畫細節及能力平衡調整為主，下一階段為養成與經營系統 Phase 1。
 
 ## 架構原則
 

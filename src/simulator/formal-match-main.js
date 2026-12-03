@@ -7,6 +7,10 @@ import { createPlayerAvatarElement } from "../display/player-avatar.js";
 import { createPlayerAbilitiesElement } from "../match/lineup-ui.js";
 import { CommentaryAdapter, COMMENTARY_MODES } from "./commentary-adapter.js";
 import { CommentaryStore } from "./commentary-store.js";
+import { createMatchRecordQuery } from "./match-record-query.js";
+import { MatchRecordView } from "./match-record-view.js";
+import { FastMatchSimulationController, createFastPlaybackData } from "./fast-match-simulation.js";
+import { FAST_SIMULATION_CONFIG } from "./config/fast-simulation-config.js";
 
 const JOBS = Object.freeze(["S", "OH1", "OH2", "OP", "MB1", "MB2"]);
 const BOUNDARY_STATES = Object.freeze([FORMAL_MATCH_STATES.RALLY_ENDED,
@@ -41,6 +45,13 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     exitConfirm: root.querySelector("#formal-match-exit-confirm-button"),
     exitCancel: root.querySelector("#formal-match-exit-cancel"),
     commentaryModes: root.querySelector("#formal-match-commentary-modes"),
+    openRecord: root.querySelector("#formal-match-open-record"),
+    pauseRecord: root.querySelector("#formal-match-pause-record"),
+    resultRecord: root.querySelector("#formal-match-result-record"),
+    openFastSimulation: root.querySelector("#formal-match-open-fast-simulation"),
+    fastConfirm: root.querySelector("#formal-match-fast-confirm-button"),
+    fastCancel: root.querySelector("#formal-match-fast-cancel"),
+    fastSkip: root.querySelector("#formal-match-fast-skip"),
   };
   const fields = Object.fromEntries(["team-home", "team-away", "sets-score", "score-home", "score-away",
     "message", "sub-remaining", "result", "sub-jobs", "current-player", "sub-list",
@@ -50,6 +61,11 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   const pauseMenu = root.querySelector("#formal-match-pause-menu");
   const substitutionMenu = root.querySelector("#formal-match-substitution-menu");
   const exitConfirmMenu = root.querySelector("#formal-match-exit-confirm");
+  const fastConfirmMenu = root.querySelector("#formal-match-fast-confirm");
+  const fastView = root.querySelector("#formal-match-fast-view");
+  const fastFields = Object.fromEntries(["status", "set", "score-home", "team-home", "sets-score",
+    "team-away", "score-away", "progress", "percent", "count", "commentary"]
+    .map((name) => [name, root.querySelector(`#formal-match-fast-${name}`)]));
   let match = null;
   let frameId = null;
   let autoTimer = null;
@@ -57,15 +73,27 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   let visible = false;
   let pauseRequested = false;
   let pauseMenuOpen = false;
+  let recordRequested = false;
+  let recordOpen = false;
   let selectedSubstitutionJob = "S";
   let selectedSubstituteId = null;
   let configuredTeams = cloneTeams(teams);
   let commentaryMode = COMMENTARY_MODES.SUMMARY;
   let commentaryStore = null;
   let commentaryAdapter = null;
+  let fastController = null;
+  let fastPlaybackTimer = null;
+  let fastRunToken = 0;
+  let fastState = "IDLE";
+  let fastPlayback = null;
+  let fastPlaybackIndex = 0;
+  let fastDisplayedSet = null;
+  let fastMessages = [];
   const seedSource = createMatchSeedSource({ fixedSeed: seed,
     ...(seedFactory ? { randomSeed: seedFactory } : {}) });
   const listeners = new AbortController();
+  const recordView = new MatchRecordView({ root: root.querySelector("#formal-match-record-view"),
+    onBack: closeMatchRecord });
 
   function stopFrame() {
     if (frameId !== null) cancelAnimationFrame(frameId);
@@ -84,9 +112,170 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     pauseMenu.hidden = !open || view !== "MAIN";
     substitutionMenu.hidden = !open || view !== "SUBSTITUTION";
     exitConfirmMenu.hidden = !open || view !== "EXIT_CONFIRM";
+    fastConfirmMenu.hidden = !open || view !== "FAST_CONFIRM";
     root.classList.toggle("is-paused", open);
     if (open) ({ MAIN: controls.resume, SUBSTITUTION: fields["sub-jobs"]
-      .querySelector("button"), EXIT_CONFIRM: controls.exitCancel })[view]?.focus({ preventScroll: true });
+      .querySelector("button"), EXIT_CONFIRM: controls.exitCancel,
+    FAST_CONFIRM: controls.fastCancel })[view]?.focus({ preventScroll: true });
+  }
+
+  function clearFastPlaybackTimer() {
+    if (fastPlaybackTimer !== null) clearTimeout(fastPlaybackTimer);
+    fastPlaybackTimer = null;
+  }
+
+  function cancelFastSimulation() {
+    fastRunToken += 1;
+    fastController?.cancel();
+    fastController = null;
+    clearFastPlaybackTimer();
+    fastState = "IDLE";
+    fastPlayback = null;
+    fastPlaybackIndex = 0;
+    fastMessages = [];
+    fastView.hidden = true;
+    root.classList.remove("is-fast-simulating");
+  }
+
+  function buildMatchRecord() {
+    commentaryAdapter?.sync(match.getSnapshot());
+    return createMatchRecordQuery({ snapshot: match.getSnapshot(), commentaryStore, teamNames });
+  }
+
+  function openMatchRecord() {
+    if (!match || !commentaryStore || recordOpen) return;
+    stopAutoTimer();
+    recordOpen = true;
+    pauseOverlay.hidden = true;
+    pauseMenu.hidden = true;
+    substitutionMenu.hidden = true;
+    exitConfirmMenu.hidden = true;
+    root.classList.add("is-paused");
+    recordView.open(buildMatchRecord());
+  }
+
+  function closeMatchRecord() {
+    if (!recordOpen) return;
+    recordOpen = false;
+    recordView.close();
+    const ended = [FORMAL_MATCH_STATES.MATCH_ENDED, FORMAL_MATCH_STATES.ABORTED]
+      .includes(match?.getSnapshot().status);
+    if (ended) root.classList.remove("is-paused");
+    else setPauseMenu(true);
+  }
+
+  function renderFastScore({ setNumber, score, setsWon }) {
+    fastFields.set.textContent = `第 ${setNumber} 局`;
+    fastFields["team-home"].textContent = teamNames.HOME;
+    fastFields["team-away"].textContent = teamNames.AWAY;
+    fastFields["score-home"].textContent = String(score.HOME);
+    fastFields["score-away"].textContent = String(score.AWAY);
+    fastFields["sets-score"].textContent = `${setsWon.HOME}:${setsWon.AWAY}`;
+  }
+
+  function renderFastMessages() {
+    const visible = fastMessages.slice(-3);
+    fastFields.commentary.replaceChildren(...visible.map((entry, index) => {
+      const item = document.createElement("li");
+      if (index === visible.length - 1) item.classList.add("is-latest");
+      const score = document.createElement("span");
+      score.className = "formal-match-commentary__score";
+      score.textContent = entry.score ? `${entry.score.HOME}:${entry.score.AWAY}` : "—";
+      const message = document.createElement("span");
+      message.textContent = entry.text;
+      item.append(score, message);
+      return item;
+    }));
+  }
+
+  function renderFastProgress() {
+    const total = fastPlayback?.totalRemainingRallies ?? 0;
+    const played = Math.min(fastPlaybackIndex, total);
+    const progress = total === 0 ? (fastState === "COMPUTING" ? 0 : 1) : played / total;
+    fastFields.progress.value = progress;
+    fastFields.percent.textContent = `${Math.round(progress * 100)}%`;
+    fastFields.count.textContent = `${played}／${total} Rally`;
+  }
+
+  function finishFastPlayback() {
+    clearFastPlaybackTimer();
+    fastState = "COMPLETE";
+    fastPlaybackIndex = fastPlayback?.totalRemainingRallies ?? 0;
+    renderFastProgress();
+    fastView.hidden = true;
+    root.classList.remove("is-fast-simulating");
+    setPauseMenu(false);
+    renderMatch();
+  }
+
+  function playNextFastRally() {
+    fastPlaybackTimer = null;
+    if (fastState !== "PLAYBACK" || !fastPlayback) return;
+    if (fastPlaybackIndex >= fastPlayback.rallies.length) {
+      finishFastPlayback();
+      return;
+    }
+    const rally = fastPlayback.rallies[fastPlaybackIndex];
+    if (fastDisplayedSet !== rally.setNumber) {
+      fastDisplayedSet = rally.setNumber;
+      renderFastScore({ setNumber: rally.setNumber, score: rally.scoreBefore,
+        setsWon: fastPlaybackIndex === 0 ? fastPlayback.initial.setsWon
+          : fastPlayback.rallies[fastPlaybackIndex - 1].setsWonAfter });
+      fastPlaybackTimer = setTimeout(playNextFastRally, 0);
+      return;
+    }
+    renderFastScore({ setNumber: rally.setNumber, score: rally.scoreAfter,
+      setsWon: rally.setsWonAfter });
+    fastMessages.push(...rally.messages.map((text) => ({ text, score: rally.scoreAfter })));
+    renderFastMessages();
+    fastPlaybackIndex += 1;
+    renderFastProgress();
+    const delay = FAST_SIMULATION_CONFIG.rallyPlaybackIntervalMs
+      + (rally.setEnded ? FAST_SIMULATION_CONFIG.setEndExtraHoldMs : 0);
+    fastPlaybackTimer = setTimeout(playNextFastRally, delay);
+  }
+
+  async function startFastSimulation() {
+    if (!match || fastState !== "IDLE" || match.getSnapshot().status !== FORMAL_MATCH_STATES.PAUSED) return;
+    stopFrame(); stopAutoTimer();
+    const token = ++fastRunToken;
+    fastState = "COMPUTING";
+    fastView.hidden = false;
+    root.classList.add("is-fast-simulating");
+    pauseOverlay.hidden = true;
+    pauseMenuOpen = false;
+    const initialSnapshot = match.getSnapshot();
+    fastDisplayedSet = initialSnapshot.currentSetNumber;
+    fastMessages = [];
+    fastPlaybackIndex = 0;
+    fastPlayback = null;
+    controls.fastSkip.disabled = true;
+    fastFields.status.textContent = "正在模擬剩餘比賽……已完成 0 個 Rally";
+    renderFastScore({ setNumber: initialSnapshot.currentSetNumber,
+      score: initialSnapshot.setScores, setsWon: initialSnapshot.setsWon });
+    renderFastMessages(); renderFastProgress();
+    fastController = new FastMatchSimulationController({ match, commentaryAdapter });
+    try {
+      const result = await fastController.run({ onProgress: (progress) => {
+        if (token !== fastRunToken) return;
+        fastFields.status.textContent = `正在模擬剩餘比賽……已完成 ${progress.completedRallies} 個 Rally`;
+      } });
+      if (token !== fastRunToken) return;
+      const record = buildMatchRecord();
+      fastPlayback = createFastPlaybackData({ record, initialSnapshot: result.initialSnapshot });
+      fastState = "PLAYBACK";
+      fastFields.status.textContent = "正式運算完成，正在播放得分紀錄。";
+      controls.fastSkip.disabled = false;
+      renderFastProgress();
+      if (fastPlayback.totalRemainingRallies === 0) finishFastPlayback();
+      else fastPlaybackTimer = setTimeout(playNextFastRally,
+        FAST_SIMULATION_CONFIG.rallyPlaybackIntervalMs);
+    } catch (error) {
+      if (token !== fastRunToken) return;
+      fastState = "ERROR";
+      controls.fastSkip.disabled = true;
+      fastFields.status.textContent = error instanceof Error ? error.message : String(error);
+    }
   }
 
   function createSubstitutionPlayerCard(player, { selectable = false, selected = false } = {}) {
@@ -180,14 +369,21 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     controls.pause.disabled = ended || snapshot.status === FORMAL_MATCH_STATES.NOT_STARTED
       || pauseRequested || snapshot.status === FORMAL_MATCH_STATES.PAUSED;
     controls.pause.textContent = pauseRequested ? "等待暫停…" : "暫停";
+    controls.openRecord.disabled = recordRequested || snapshot.status === FORMAL_MATCH_STATES.NOT_STARTED;
+    controls.openRecord.textContent = recordRequested ? "等待開啟…" : "完整紀錄";
     renderSubstitution(snapshot);
     if (snapshot.matchResult) {
       fields.result.hidden = false;
+      controls.resultRecord.hidden = false;
       fields.result.textContent = `勝方 ${teamNames[snapshot.matchResult.winner] ?? snapshot.matchResult.winner}｜局數 ${snapshot.matchResult.setsWon.HOME}：${snapshot.matchResult.setsWon.AWAY}｜${snapshot.matchResult.sets.map((set) => `${set.score.HOME}:${set.score.AWAY}`).join("、")}｜共 ${snapshot.matchResult.rallyCount} 球`;
     } else if (snapshot.fault) {
       fields.result.hidden = false;
+      controls.resultRecord.hidden = false;
       fields.result.textContent = `比賽中止：${snapshot.fault.code}｜${snapshot.fault.message}`;
-    } else fields.result.hidden = true;
+    } else {
+      fields.result.hidden = true;
+      controls.resultRecord.hidden = true;
+    }
   }
 
   function enterPauseAtBoundary() {
@@ -200,11 +396,15 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     fields["substitution-notice"].textContent = "";
     setPauseMenu(true);
     renderMatch();
+    if (recordRequested) {
+      recordRequested = false;
+      openMatchRecord();
+    }
   }
 
   function scheduleAuto() {
     stopAutoTimer();
-    if (!match || pauseRequested || pauseMenuOpen) return;
+    if (!match || pauseRequested || pauseMenuOpen || recordOpen) return;
     const status = match.getSnapshot().status;
     if (!BOUNDARY_STATES.includes(status)) return;
     autoTimer = setTimeout(() => {
@@ -227,6 +427,10 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
       pauseRequested = false;
       setPauseMenu(false);
       renderMatch();
+      if (recordRequested) {
+        recordRequested = false;
+        openMatchRecord();
+      }
     } else if (pauseRequested) enterPauseAtBoundary();
     else scheduleAuto();
   }
@@ -239,7 +443,11 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
 
   function startMatch() {
     stopFrame(); stopAutoTimer();
+    cancelFastSimulation();
     pauseRequested = false;
+    recordRequested = false;
+    recordOpen = false;
+    recordView.close();
     setPauseMenu(false);
     match = createSession();
     match.start();
@@ -259,7 +467,7 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   }
 
   function startNextRally() {
-    if (!match || pauseRequested || pauseMenuOpen) return;
+    if (!match || pauseRequested || pauseMenuOpen || recordOpen) return;
     const status = match.getSnapshot().status;
     if (!BOUNDARY_STATES.includes(status)) return;
     match.advance(0);
@@ -289,7 +497,45 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
     }
   }
 
+  function requestMatchRecord() {
+    if (!match || recordRequested || recordOpen) return;
+    const status = match.getSnapshot().status;
+    if ([FORMAL_MATCH_STATES.MATCH_ENDED, FORMAL_MATCH_STATES.ABORTED,
+      FORMAL_MATCH_STATES.PAUSED].includes(status)) {
+      openMatchRecord();
+      return;
+    }
+    recordRequested = true;
+    requestPause();
+    renderMatch();
+  }
+
   controls.pause.addEventListener("click", requestPause, { signal: listeners.signal });
+  controls.openRecord.addEventListener("click", requestMatchRecord, { signal: listeners.signal });
+  controls.pauseRecord.addEventListener("click", openMatchRecord, { signal: listeners.signal });
+  controls.resultRecord.addEventListener("click", openMatchRecord, { signal: listeners.signal });
+  controls.openFastSimulation.addEventListener("click", () => {
+    if (match?.getSnapshot().status === FORMAL_MATCH_STATES.PAUSED && fastState === "IDLE") {
+      setPauseMenu(true, "FAST_CONFIRM");
+    }
+  }, { signal: listeners.signal });
+  controls.fastCancel.addEventListener("click", () => setPauseMenu(true),
+    { signal: listeners.signal });
+  controls.fastConfirm.addEventListener("click", startFastSimulation, { signal: listeners.signal });
+  controls.fastSkip.addEventListener("click", () => {
+    if (fastState !== "PLAYBACK" || !fastPlayback) return;
+    fastPlaybackIndex = fastPlayback.totalRemainingRallies;
+    const last = fastPlayback.rallies.at(-1);
+    if (last) {
+      fastDisplayedSet = last.setNumber;
+      fastMessages = fastPlayback.rallies.flatMap((entry) => entry.messages
+        .map((text) => ({ text, score: entry.scoreAfter }))).slice(-3);
+      renderFastScore({ setNumber: last.setNumber, score: last.scoreAfter,
+        setsWon: last.setsWonAfter });
+      renderFastMessages();
+    }
+    finishFastPlayback();
+  }, { signal: listeners.signal });
   controls.commentaryModes.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-commentary-mode]");
     if (!button || !Object.hasOwn(COMMENTARY_MODES, button.dataset.commentaryMode)) return;
@@ -353,6 +599,10 @@ export function createFormalMatchApp({ root, onExit, teams = createFormalMatchTe
   function hide() {
     visible = false;
     pauseRequested = false;
+    recordRequested = false;
+    recordOpen = false;
+    recordView.close();
+    cancelFastSimulation();
     stopFrame(); stopAutoTimer();
     setPauseMenu(false);
     root.hidden = true;
